@@ -16,6 +16,19 @@ from tradingagents.graph import trading_graph  # noqa: E402
 
 
 @pytest.mark.unit
+def test_vendor_chains_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("TRADINGAGENTS_TOOL_VENDOR_GET_NEWS", "alpha_vantage,yfinance")
+    monkeypatch.setenv("TRADINGAGENTS_VENDOR_MACRO_DATA", "fred")
+    monkeypatch.setenv("TRADINGAGENTS_VENDOR_NEWS_DATA", "")   # an empty slot changes nothing
+
+    config = server_runs._vendor_overrides(copy.deepcopy(DEFAULT_CONFIG))
+
+    assert config["tool_vendors"]["get_news"] == "alpha_vantage,yfinance"
+    assert config["data_vendors"]["macro_data"] == "fred"
+    assert config["data_vendors"]["news_data"] == DEFAULT_CONFIG["data_vendors"]["news_data"]
+
+
+@pytest.mark.unit
 def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkeypatch, offline):  # noqa: F811
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg.update(results_dir=str(tmp_path / "results"), data_cache_dir=str(tmp_path / "cache"),

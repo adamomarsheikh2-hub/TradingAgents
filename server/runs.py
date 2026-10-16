@@ -6,6 +6,7 @@ reads the list from any index, so a page that reconnects replays what it missed.
 """
 
 import logging
+import os
 import threading
 import time
 import traceback
@@ -62,6 +63,24 @@ class Run:
         }
 
 
+def _vendor_overrides(config: dict) -> dict:
+    """Data vendors from the environment, which DEFAULT_CONFIG does not read.
+
+    TRADINGAGENTS_VENDOR_<CATEGORY>=a,b sets a category's chain (e.g. _NEWS_DATA);
+    TRADINGAGENTS_TOOL_VENDOR_<TOOL>=a,b sets one tool's (e.g. _GET_NEWS).
+    """
+    data_vendors = dict(config.get("data_vendors") or {})
+    tool_vendors = dict(config.get("tool_vendors") or {})
+    for name, value in os.environ.items():
+        if not value.strip():
+            continue
+        if name.startswith("TRADINGAGENTS_TOOL_VENDOR_"):
+            tool_vendors[name.removeprefix("TRADINGAGENTS_TOOL_VENDOR_").lower()] = value.strip()
+        elif name.startswith("TRADINGAGENTS_VENDOR_"):
+            data_vendors[name.removeprefix("TRADINGAGENTS_VENDOR_").lower()] = value.strip()
+    return {**config, "data_vendors": data_vendors, "tool_vendors": tool_vendors}
+
+
 def _asset_type(ticker: str) -> str:
     return detect_asset_type(ticker).value
 
@@ -110,7 +129,7 @@ class RunManager:
 
     def _execute(self, run: Run, asset_type: str) -> None:
         run.status = "running"
-        config = DEFAULT_CONFIG.copy()
+        config = _vendor_overrides(DEFAULT_CONFIG.copy())
         agents = [ANALYST_NODE_SPECS[a].agent_node for a in run.analysts]
         run.emit("run_started", ticker=run.ticker, trade_date=run.trade_date,
                  asset_type=asset_type, analysts=agents,
