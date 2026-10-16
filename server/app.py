@@ -123,6 +123,32 @@ async def stream_events(run_id: str, since: int = 0,
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.get("/api/diag/news")
+def diag_news(ticker: str = "NVDA", days: int = 7, x_app_password: str | None = Header(default=None)):
+    """Fetch ticker news through the configured vendor chain, as the News Analyst would.
+
+    Costs no LLM call, so it checks the news sources on the deployed service.
+    """
+    _check_password(x_app_password)
+    from datetime import timedelta
+
+    from tradingagents.dataflows.config import run_config
+    from tradingagents.dataflows.router import get_vendor, route_to_vendor
+
+    from .runs import _vendor_overrides
+
+    config = _vendor_overrides(DEFAULT_CONFIG.copy())
+    end = date.today()
+    start = end - timedelta(days=max(1, min(days, 60)))
+    with run_config(config):
+        chain = get_vendor("news_data", "get_news")
+        text = route_to_vendor("get_news", ticker.strip().upper(), start.isoformat(), end.isoformat())
+    headlines = [line[4:] for line in text.splitlines() if line.startswith("### ")]
+    return {"chain": chain, "window": [start.isoformat(), end.isoformat()],
+            "source": "google_news" if "(Google News)" in text else "other",
+            "articles": len(headlines), "headlines": headlines[:10], "head": text[:300]}
+
+
 @app.get("/api/runs/{run_id}/report")
 def report(run_id: str):
     run = _get_run(run_id)
