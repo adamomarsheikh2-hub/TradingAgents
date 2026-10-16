@@ -35,12 +35,23 @@
 
 <main class="layout">
   <section class="stage-wrap">
-    <div id="stage" class="stage"></div>
+    <div class="stage-shell">
+      <div id="stage" class="stage"></div>
+      <nav class="cams" aria-label="Camera">
+        <button class="cam active" data-view="overview">OVERVIEW</button>
+        <button class="cam" data-view="INTEL">INTEL</button>
+        <button class="cam" data-view="WAR">WAR ROOM</button>
+        <button class="cam" data-view="OPS">OPS</button>
+        <button class="cam" data-view="TAC">TACTICAL</button>
+        <button class="cam" data-view="HQ">HQ</button>
+        <button class="cam auto" id="autocam" aria-pressed="false">AUTO-CAM</button>
+      </nav>
+    </div>
     <div class="legend">
       <span><i class="dot working"></i>on task</span>
       <span><i class="dot done"></i>reported</span>
       <span><i class="dot error"></i>alarm</span>
-      <span class="hint">Hover a soldier for their role.</span>
+      <span class="hint">Drag to rotate · scroll to zoom · right-drag to pan</span>
     </div>
     <article id="order" class="order" hidden>
       <header>
@@ -65,7 +76,13 @@
   </aside>
 </main>
 
-<script src="/static/bunker.js"></script>
-<script src="/static/app.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="/static/bunker.js"></script>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

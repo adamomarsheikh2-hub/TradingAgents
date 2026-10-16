@@ -142,6 +142,17 @@
     follow(body);
   };
   $("replay").onclick = replayLast;
+  document.querySelectorAll(".cam[data-view]").forEach((b) => (b.onclick = () => {
+    document.querySelectorAll(".cam[data-view]").forEach((x) => x.classList.toggle("active", x === b));
+    setAuto(false);
+    Bunker.view(b.dataset.view);
+  }));
+  function setAuto(on) {
+    $("autocam").setAttribute("aria-pressed", String(on));
+    $("autocam").classList.toggle("active", on);
+    if (Bunker.setAutoCam) Bunker.setAutoCam(on);
+  }
+  $("autocam").onclick = () => setAuto($("autocam").getAttribute("aria-pressed") !== "true");
 
   setInterval(() => { $("clock").textContent = new Date().toUTCString().slice(17, 25) + " Z"; }, 1000);
 

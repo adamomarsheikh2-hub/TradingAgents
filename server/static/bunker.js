@@ -1,664 +1,1058 @@
-// The command bunker: an isometric cutaway of the base, one room per team, one
-// soldier per agent. Bunker.handle(event) animates the scene from the run's
-// event stream (the same events the server streams live and the replay feeds).
-(function () {
-  "use strict";
+// The command bunker in 3D: an underground base cut open like a dollhouse, one
+// room per team, one soldier per agent. Bunker.handle(event) animates it from
+// the run's event stream (live over SSE, or a replay).
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
-  const NS = "http://www.w3.org/2000/svg";
-  const S = 16;                 // pixels per world unit
-  const C = Math.cos(Math.PI / 6);
-  const W = 30, D = 22, H = 6;  // bunker footprint and wall height, in world units
-  const OX = D * C * S + 24, OY = H * S + 34;
-  const VIEW_W = Math.ceil(OX + W * C * S + 24);
-  const VIEW_H = Math.ceil(OY + (W + D) * 0.5 * S + 3 * S + 16);
-  const WALK_SPEED = 5;         // world units per second
+const W = 30, D = 22, H = 3.6;   // footprint (x by z) and wall height, metres
+const WALK = 1.9;                // walking speed, m/s
 
-  const iso = (x, y, z = 0) => [(x - y) * C * S + OX, (x + y) * 0.5 * S - z * S + OY];
-  const pts = (list) => list.map((p) => iso(...p).map((n) => n.toFixed(1)).join(",")).join(" ");
+// ------------------------------------------------------------------ layout
+const ROOMS = {
+  INTEL: { name: "INTEL CENTER", x0: 0, x1: 12, z0: 0, z1: 11, floor: "#1a2533" },
+  WAR: { name: "WAR ROOM", x0: 12, x1: 21, z0: 0, z1: 11, floor: "#1d2230" },
+  OPS: { name: "OPS CENTER", x0: 21, x1: 30, z0: 0, z1: 11, floor: "#182630" },
+  TAC: { name: "TACTICAL REVIEW", x0: 0, x1: 13, z0: 11, z1: 22, floor: "#1d2133" },
+  HQ: { name: "COMMANDER HQ", x0: 13, x1: 30, z0: 11, z1: 22, floor: "#22222b" },
+};
+const DOORS = {
+  "INTEL|WAR": [12, 8.6], "WAR|OPS": [21, 8.6], "OPS|HQ": [26.5, 11],
+  "TAC|HQ": [13, 18.5], "INTEL|TAC": [6, 11], "WAR|HQ": [16.5, 11],
+};
+const ROUTES = {
+  "INTEL>WAR": [[10.6, 10.2], DOORS["INTEL|WAR"], [13.6, 9.4]],
+  "INTEL>HQ": [[6, 10.2], DOORS["INTEL|TAC"], [6, 12.3], [10.6, 13.0], [11.6, 18.5], DOORS["TAC|HQ"], [16.5, 19.5]],
+  "WAR>OPS": [[19.6, 9.6], DOORS["WAR|OPS"], [22.6, 8.4]],
+  "OPS>TAC": [[26.5, 9.6], DOORS["OPS|HQ"], [26, 12.8], [17, 12.8], DOORS["TAC|HQ"], [11, 20]],
+  "TAC>HQ": [[11, 20.3], DOORS["TAC|HQ"], [17.5, 19.6]],
+};
 
-  function el(name, attrs = {}, parent) {
-    const node = document.createElementNS(NS, name);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-    if (parent) parent.appendChild(node);
-    return node;
+// Agents: room, call sign, idle spot, duty spot, what they face there, seated or not.
+const AGENTS = {
+  "Market Analyst": { room: "INTEL", code: "MKT", home: [3.2, 6.2], spot: [2.75, 4.05], look: [2.75, 2], seated: true, uniform: "#3a6fb0", skin: "#e0b48f", hat: "cap" },
+  "News Analyst": { room: "INTEL", code: "NEWS", home: [5.4, 6.4], spot: [6.25, 4.05], look: [6.25, 2], seated: true, uniform: "#3a6fb0", skin: "#8d5a3b", hat: "cap" },
+  "Sentiment Analyst": { room: "INTEL", code: "SENT", home: [8.5, 6.2], spot: [9.75, 4.05], look: [9.75, 2], seated: true, uniform: "#3a6fb0", skin: "#c99a74", hat: "cap" },
+  "Fundamentals Analyst": { room: "INTEL", code: "FUND", home: [1.9, 9.9], spot: [3.3, 8.95], look: [3.3, 7], seated: true, uniform: "#3a6fb0", skin: "#f1c7a3", hat: "cap" },
+  "Memory Log": { room: "INTEL", code: "ARCH", home: [7.9, 10.0], spot: [9.9, 9.7], look: [9.9, 8], seated: false, uniform: "#56657a", skin: "#b07d58", hat: "cap" },
+  "Bull Researcher": { room: "WAR", code: "BULL", home: [13.4, 9.8], spot: [15.2, 7.8], look: [16.5, 5.4], seated: false, uniform: "#3c8c5e", skin: "#d9a57f", hat: "beret" },
+  "Bear Researcher": { room: "WAR", code: "BEAR", home: [20.0, 9.8], spot: [17.8, 7.8], look: [16.5, 5.4], seated: false, uniform: "#a8493b", skin: "#a26a48", hat: "beret" },
+  "Research Manager": { room: "WAR", code: "COL", home: [19.2, 2.0], spot: [16.5, 2.75], look: [16.5, 5.4], seated: false, uniform: "#8f7442", skin: "#e8bf9a", hat: "peak", rank: "officer" },
+  "Trader": { room: "OPS", code: "TRDR", home: [23.4, 8.4], spot: [25.6, 4.6], look: [25.6, 2], seated: true, uniform: "#2c7f7a", skin: "#c48d66", hat: "cap" },
+  "Aggressive Analyst": { room: "TAC", code: "AGGR", home: [2.0, 13.2], spot: [4.0, 18.9], look: [6.5, 16.5], seated: false, uniform: "#a9503a", skin: "#e2b089", hat: "helmet" },
+  "Conservative Analyst": { room: "TAC", code: "CONS", home: [11.3, 13.2], via: [[10.6, 19.8]], spot: [6.5, 19.6], look: [6.5, 16.5], seated: false, uniform: "#56785f", skin: "#9c6644", hat: "helmet" },
+  "Neutral Analyst": { room: "TAC", code: "NEUT", home: [11.6, 20.9], spot: [9.0, 18.9], look: [6.5, 16.5], seated: false, uniform: "#6e7a8e", skin: "#d6a684", hat: "helmet" },
+  "Portfolio Manager": { room: "HQ", code: "GEN", home: [25.6, 20.6], via: [[25.8, 14.1]], spot: [22, 14.3], look: [22, 20], seated: false, uniform: "#22385c", skin: "#e4b896", hat: "peak", rank: "general" },
+};
+const HANDOFF = {
+  "Market Analyst": "INTEL>WAR", "News Analyst": "INTEL>WAR", "Sentiment Analyst": "INTEL>WAR",
+  "Fundamentals Analyst": "INTEL>WAR", "Memory Log": "INTEL>HQ", "Research Manager": "WAR>OPS",
+  "Trader": "OPS>TAC", "Neutral Analyst": "TAC>HQ",
+};
+const ROOM_OF = Object.fromEntries(Object.entries(AGENTS).map(([n, s]) => [n, s.room]));
+
+// ---------------------------------------------------------------- textures
+function canvasTex(w, h, draw, repeat) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  draw(c.getContext("2d"), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); }
+  return t;
+}
+function speckle(ctx, w, h, n, alpha, light = 255) {
+  for (let i = 0; i < n; i++) {
+    const v = Math.random() < 0.5 ? 0 : light;
+    ctx.fillStyle = `rgba(${v},${v},${v},${Math.random() * alpha})`;
+    ctx.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2);
   }
-
-  // ---------------------------------------------------------------- the base
-  const ROOMS = {
-    INTEL: { name: "INTEL CENTER", x0: 0, x1: 12, y0: 0, y1: 11, tint: "var(--floor-intel)" },
-    WAR: { name: "WAR ROOM", x0: 12, x1: 21, y0: 0, y1: 11, tint: "var(--floor-war)" },
-    OPS: { name: "OPS CENTER", x0: 21, x1: 30, y0: 0, y1: 11, tint: "var(--floor-ops)" },
-    TAC: { name: "TACTICAL REVIEW", x0: 0, x1: 13, y0: 11, y1: 22, tint: "var(--floor-tac)" },
-    HQ: { name: "COMMANDER HQ", x0: 13, x1: 30, y0: 11, y1: 22, tint: "var(--floor-hq)" },
-  };
-
-  // Doors in the partitions, and the routes couriers take between rooms.
-  const DOORS = {
-    "INTEL|WAR": [12, 8.6], "WAR|OPS": [21, 8.6], "OPS|HQ": [26.5, 11],
-    "TAC|HQ": [13, 18.5], "INTEL|TAC": [6, 11], "WAR|HQ": [16.5, 11],
-  };
-  const ROUTES = {
-    "INTEL>WAR": [[10.5, 10.4], DOORS["INTEL|WAR"], [13.4, 9.4]],
-    "INTEL>HQ": [[6, 10.4], DOORS["INTEL|TAC"], [6, 12.2], [10.6, 13.2], [11.8, 18.5], DOORS["TAC|HQ"], [16.5, 19.5]],
-    "WAR>OPS": [[19.6, 9.6], DOORS["WAR|OPS"], [22.6, 8.4]],
-    "OPS>TAC": [[26.5, 9.6], DOORS["OPS|HQ"], [26, 12.8], [17, 12.8], DOORS["TAC|HQ"], [11, 20]],
-    "TAC>HQ": [[11, 20.3], DOORS["TAC|HQ"], [17.5, 19.6]],
-  };
-
-  // Each agent: room, call sign, idle spot, duty spot, seated or standing, uniform.
-  const AGENTS = {
-    "Market Analyst": { room: "INTEL", code: "MKT", home: [3.2, 6.1], spot: [2.75, 4.1], seated: true, desk: 0, uniform: "#3b78c4", skin: "#e0b48f" },
-    "News Analyst": { room: "INTEL", code: "NEWS", home: [5.5, 6.3], spot: [6.25, 4.1], seated: true, desk: 1, uniform: "#3b78c4", skin: "#8d5a3b" },
-    "Sentiment Analyst": { room: "INTEL", code: "SENT", home: [8.4, 6.1], spot: [9.75, 4.1], seated: true, desk: 2, uniform: "#3b78c4", skin: "#c99a74" },
-    "Fundamentals Analyst": { room: "INTEL", code: "FUND", home: [1.9, 9.9], spot: [3.3, 8.95], seated: true, desk: 3, uniform: "#3b78c4", skin: "#f1c7a3" },
-    "Memory Log": { room: "INTEL", code: "ARCH", home: [7.9, 10.1], spot: [9.9, 10.25], seated: false, uniform: "#55657d", skin: "#b07d58" },
-    "Bull Researcher": { room: "WAR", code: "BULL", home: [13.3, 9.8], spot: [14.6, 7.9], seated: false, uniform: "#3f9d6a", skin: "#d9a57f" },
-    "Bear Researcher": { room: "WAR", code: "BEAR", home: [20.1, 9.8], spot: [18.4, 7.9], seated: false, uniform: "#c25b4a", skin: "#a26a48" },
-    "Research Manager": { room: "WAR", code: "COL", home: [18.9, 2.2], spot: [16.5, 2.9], seated: false, uniform: "#a8843f", skin: "#e8bf9a", rank: "officer" },
-    "Trader": { room: "OPS", code: "TRDR", home: [23.4, 8.4], spot: [25.6, 4.65], seated: true, desk: 4, uniform: "#2f8f8a", skin: "#c48d66" },
-    "Aggressive Analyst": { room: "TAC", code: "AGGR", home: [2.0, 13.2], spot: [3.9, 18.8], seated: false, uniform: "#c4563d", skin: "#e2b089" },
-    "Conservative Analyst": { room: "TAC", code: "CONS", home: [11.3, 13.2], via: [[10.6, 19.7]], spot: [6.5, 19.6], seated: false, uniform: "#5d8a68", skin: "#9c6644" },
-    "Neutral Analyst": { room: "TAC", code: "NEUT", home: [11.6, 20.9], spot: [9.1, 18.8], seated: false, uniform: "#7b879c", skin: "#d6a684" },
-    "Portfolio Manager": { room: "HQ", code: "GEN", home: [26.8, 19.6], via: [[25.6, 14.2]], spot: [22, 14.4], seated: false, uniform: "#24406b", skin: "#e4b896", rank: "general" },
-  };
-
-  // Where a finished agent's report goes next.
-  const HANDOFF = {
-    "Market Analyst": "INTEL>WAR", "News Analyst": "INTEL>WAR", "Sentiment Analyst": "INTEL>WAR",
-    "Fundamentals Analyst": "INTEL>WAR", "Memory Log": "INTEL>HQ", "Research Manager": "WAR>OPS",
-    "Trader": "OPS>TAC", "Neutral Analyst": "TAC>HQ",
-  };
-
-  // ------------------------------------------------------------- scene build
-  let svg, layers, sortables = [], screens = {}, monitors = [], beacons = {}, stamp, actors = {};
-  let needSort = true;
-
-  function box(parent, x0, x1, y0, y1, z0, z1, cls, extra = {}) {
-    const g = el("g", { class: cls }, parent);
-    el("polygon", { class: "face-y", points: pts([[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]]) }, g);
-    el("polygon", { class: "face-x", points: pts([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]]) }, g);
-    el("polygon", { class: "face-top", points: pts([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]]) }, g);
-    if (!extra.unsorted) sortables.push({ x0, x1, y0, y1, g });
-    return g;
+}
+const concreteTex = (base, panel) => canvasTex(512, 512, (ctx, w, h) => {
+  ctx.fillStyle = base; ctx.fillRect(0, 0, w, h);
+  speckle(ctx, w, h, 9000, 0.09);
+  for (let i = 0; i < 26; i++) {   // stains
+    const x = Math.random() * w, y = Math.random() * h;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, 60 + Math.random() * 120);
+    g.addColorStop(0, "rgba(0,0,0,0.10)"); g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
   }
-
-  // A panel on a back wall: ``axis`` "x" lies on y=0 (reads left to right),
-  // "y" on x=0 (reads front to back). Returns a group in panel-local pixels.
-  function wallPanel(parent, axis, a0, a1, z0, z1, cls) {
-    const g = el("g", { class: cls }, parent);
-    let origin, m;
-    if (axis === "x") { origin = iso(a0, 0, z1); m = [C, 0.5, 0, 1]; }
-    else { origin = iso(0, a1, z1); m = [C, -0.5, 0, 1]; }
-    g.setAttribute("transform", `matrix(${m.join(" ")} ${origin[0].toFixed(1)} ${origin[1].toFixed(1)})`);
-    const w = (a1 - a0) * S, h = (z1 - z0) * S;
-    el("rect", { x: 0, y: 0, width: w, height: h, rx: 3, class: "screen-bg" }, g);
-    return { g, w, h };
+  if (panel) {
+    ctx.strokeStyle = "rgba(0,0,0,0.45)"; ctx.lineWidth = 3;
+    ctx.strokeRect(1.5, 1.5, w - 3, h - 3);
+    ctx.strokeStyle = "rgba(255,255,255,0.05)"; ctx.lineWidth = 1;
+    ctx.strokeRect(5, 5, w - 10, h - 10);
+    ctx.fillStyle = "rgba(0,0,0,0.5)";
+    for (const [x, y] of [[18, 18], [w - 18, 18], [18, h - 18], [w - 18, h - 18]]) { ctx.beginPath(); ctx.arc(x, y, 4, 0, 7); ctx.fill(); }
   }
-
-  function text(parent, x, y, str, cls, attrs = {}) {
-    const t = el("text", { x, y, class: cls, ...attrs }, parent);
-    t.textContent = str;
-    return t;
-  }
-
-  function buildBase() {
-    const L = layers;
-    // Earth and the cutaway slab under the base.
-    el("polygon", { class: "earth-y", points: pts([[0, D, 0], [W, D, 0], [W, D, -2.6], [0, D, -2.6]]) }, L.base);
-    el("polygon", { class: "earth-x", points: pts([[W, 0, 0], [W, D, 0], [W, D, -2.6], [W, 0, -2.6]]) }, L.base);
-    el("polygon", { class: "slab-y", points: pts([[0, D, 0], [W, D, 0], [W, D, -0.45], [0, D, -0.45]]) }, L.base);
-    el("polygon", { class: "slab-x", points: pts([[W, 0, 0], [W, D, 0], [W, D, -0.45], [W, 0, -0.45]]) }, L.base);
-    const [lx, ly] = iso(W * 0.42, D, -1.7);
-    text(L.base, 0, 0, "SUBLEVEL 3 · TRADINGAGENTS COMMAND", "earth-label",
-      { transform: `matrix(${C} 0.5 0 1 ${lx.toFixed(1)} ${ly.toFixed(1)})` });
-
-    // Back walls with panel seams, a ceiling rail and room beacons.
-    el("polygon", { class: "wall-left", points: pts([[0, 0, 0], [0, D, 0], [0, D, H], [0, 0, H]]) }, L.walls);
-    el("polygon", { class: "wall-back", points: pts([[0, 0, 0], [W, 0, 0], [W, 0, H], [0, 0, H]]) }, L.walls);
-    for (let x = 3; x < W; x += 3) el("polyline", { class: "seam", points: pts([[x, 0, 0], [x, 0, H]]) }, L.walls);
-    for (let y = 3; y < D; y += 3) el("polyline", { class: "seam", points: pts([[0, y, 0], [0, y, H]]) }, L.walls);
-    el("polyline", { class: "wall-cap", points: pts([[0, D, H], [0, 0, H], [W, 0, H]]) }, L.walls);
-    el("polyline", { class: "rail", points: pts([[0, D, 0.35], [0, 0, 0.35], [W, 0, 0.35]]) }, L.walls);
-
-    // Room floors with a tile grid and a pool of cold light.
-    for (const [key, r] of Object.entries(ROOMS)) {
-      el("polygon", { points: pts([[r.x0, r.y0, 0], [r.x1, r.y0, 0], [r.x1, r.y1, 0], [r.x0, r.y1, 0]]), fill: r.tint, class: "floor" }, L.floor);
-      for (let x = r.x0 + 1; x < r.x1; x++) el("polyline", { class: "grid", points: pts([[x, r.y0, 0], [x, r.y1, 0]]) }, L.floor);
-      for (let y = r.y0 + 1; y < r.y1; y++) el("polyline", { class: "grid", points: pts([[r.x0, y, 0], [r.x1, y, 0]]) }, L.floor);
-      const [cx, cy] = iso((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2);
-      el("ellipse", { cx, cy, rx: (r.x1 - r.x0) * S * 0.62, ry: (r.y1 - r.y0) * S * 0.3, class: "light-pool" }, L.floor);
-      const [nx, ny] = iso(r.x0 + 0.5, r.y1 - 0.4);
-      text(L.floor, 0, 0, r.name, "room-label", { transform: `matrix(${C} 0.5 ${-C} 0.5 ${nx.toFixed(1)} ${ny.toFixed(1)})` });
-      roomAlarm(key, r);
+}, [1, 1]);
+const floorTex = (base) => canvasTex(512, 512, (ctx, w, h) => {
+  ctx.fillStyle = base; ctx.fillRect(0, 0, w, h);
+  speckle(ctx, w, h, 6000, 0.06);
+  ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 3;
+  for (let i = 0; i <= 4; i++) { ctx.beginPath(); ctx.moveTo(i * 128, 0); ctx.lineTo(i * 128, h); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, i * 128); ctx.lineTo(w, i * 128); ctx.stroke(); }
+  ctx.strokeStyle = "rgba(255,255,255,0.04)"; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { ctx.beginPath(); ctx.moveTo(i * 128 + 2, 0); ctx.lineTo(i * 128 + 2, h); ctx.stroke(); }
+}, [1, 1]);
+const hazardTex = () => canvasTex(256, 64, (ctx, w, h) => {
+  ctx.fillStyle = "#d9a300"; ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#111";
+  for (let x = -h; x < w + h; x += 40) { ctx.beginPath(); ctx.moveTo(x, h); ctx.lineTo(x + 20, h); ctx.lineTo(x + 20 + h, 0); ctx.lineTo(x + h, 0); ctx.fill(); }
+  speckle(ctx, w, h, 800, 0.25, 0);
+});
+const rackTex = () => canvasTex(128, 256, (ctx, w, h) => {
+  ctx.fillStyle = "#0b0f15"; ctx.fillRect(0, 0, w, h);
+  for (let y = 8; y < h - 8; y += 14) {
+    ctx.fillStyle = "#1a212c"; ctx.fillRect(6, y, w - 12, 11);
+    for (let x = 12; x < w - 20; x += 9) {
+      const r = Math.random();
+      ctx.fillStyle = r < 0.55 ? "#2fd17f" : r < 0.8 ? "#3aa7ff" : r < 0.9 ? "#ffb547" : "#202a36";
+      ctx.fillRect(x, y + 4, 3, 3);
     }
+  }
+});
 
-    // Partitions: low walls with gaps for the doors.
-    const wallSeg = (x0, x1, y0, y1) => box(L.scene, x0, x1, y0, y1, 0, 0.9, "partition");
-    wallSeg(11.88, 12.12, 0, 7.6); wallSeg(11.88, 12.12, 9.6, 11);
-    wallSeg(20.88, 21.12, 0, 7.6); wallSeg(20.88, 21.12, 9.6, 11);
-    wallSeg(0, 5, 10.88, 11.12); wallSeg(7, 15.5, 10.88, 11.12); wallSeg(17.5, 25.5, 10.88, 11.12); wallSeg(27.5, 30, 10.88, 11.12);
-    wallSeg(12.88, 13.12, 11, 17.5); wallSeg(12.88, 13.12, 19.5, 22);
+// ---------------------------------------------------------------- materials
+const M = {};
+function mats() {
+  const std = (o) => new THREE.MeshStandardMaterial(o);
+  M.wall = std({ map: concreteTex("#4a5262", true), roughness: 0.92 });
+  M.wallDark = std({ map: concreteTex("#3a414f", true), roughness: 0.95 });
+  M.slab = std({ map: concreteTex("#5b6270"), roughness: 0.9 });
+  M.earth = std({ map: canvasTex(256, 256, (c, w, h) => { c.fillStyle = "#2a2018"; c.fillRect(0, 0, w, h); speckle(c, w, h, 5000, 0.35); for (let i = 0; i < 40; i++) { c.fillStyle = `rgba(90,80,70,${Math.random() * 0.4})`; c.beginPath(); c.ellipse(Math.random() * w, Math.random() * h, 3 + Math.random() * 9, 2 + Math.random() * 6, Math.random() * 3, 0, 7); c.fill(); } }, [6, 1]), roughness: 1 });
+  M.metal = std({ color: "#5d6878", roughness: 0.45, metalness: 0.75 });
+  M.metalDark = std({ color: "#2b323d", roughness: 0.5, metalness: 0.7 });
+  M.steelTop = std({ color: "#3c4656", roughness: 0.35, metalness: 0.6 });
+  M.desk = std({ color: "#2e3644", roughness: 0.55, metalness: 0.35 });
+  M.wood = std({ color: "#3b2a1c", roughness: 0.5, metalness: 0.05 });
+  M.chair = std({ color: "#1c222c", roughness: 0.7 });
+  M.glass = new THREE.MeshPhysicalMaterial({ color: "#9fd4ff", roughness: 0.05, metalness: 0, transparent: true, opacity: 0.12, depthWrite: false });
+  M.hazard = std({ map: hazardTex(), roughness: 0.8 });
+  const rack = rackTex();
+  M.rack = std({ map: rack, emissiveMap: rack, emissive: new THREE.Color("#ffffff"), emissiveIntensity: 0.6, roughness: 0.6, metalness: 0.3 });
+  M.boot = std({ color: "#15181d", roughness: 0.6 });
+  M.trousers = std({ color: "#232a33", roughness: 0.85 });
+  M.belt = std({ color: "#121418", roughness: 0.6 });
+  M.gold = std({ color: "#d9b44a", roughness: 0.3, metalness: 0.9 });
+  M.folder = std({ color: "#d6b56a", roughness: 0.8 });
+  M.lightStrip = new THREE.MeshBasicMaterial({ color: "#cfe8ff", toneMapped: false });
+  M.cable = std({ color: "#1a1d22", roughness: 0.7 });
+  M.pipe = std({ color: "#6b7280", roughness: 0.4, metalness: 0.8 });
+  M.pipeYellow = std({ color: "#b8902a", roughness: 0.5, metalness: 0.5 });
+}
+
+// ------------------------------------------------------------------ helpers
+let scene, camera, renderer, labels, composer, controls, clock;
+const animated = [];   // functions(t, dt) run every frame
+const add = (obj, parent = scene) => { parent.add(obj); return obj; };
+
+function mesh(geo, mat, x, y, z, opts = {}) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = opts.cast !== false;
+  m.receiveShadow = opts.receive !== false;
+  return add(m, opts.parent);
+}
+// A box given by its floor-plan extents and height range.
+function block(x0, x1, z0, z1, y0, y1, mat, opts = {}) {
+  const geo = opts.round
+    ? new RoundedBoxGeometry(x1 - x0, y1 - y0, z1 - z0, 2, Math.min(opts.round, (y1 - y0) / 2.2, (x1 - x0) / 2.2, (z1 - z0) / 2.2))
+    : new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+  return mesh(geo, mat, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, opts);
+}
+
+// A live screen: a canvas the scene redraws, shown unlit so it glows.
+function makeScreen(w, h, px, draw) {
+  const c = document.createElement("canvas");
+  c.width = px; c.height = Math.round(px * h / w);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  const screen = { c, ctx: c.getContext("2d"), tex, plane, state: {}, draw };
+  screen.redraw = () => { draw(screen.ctx, c.width, c.height, screen.state); tex.needsUpdate = true; };
+  screen.redraw();
+  return screen;
+}
+function screenFrame(screen, x, y, z, ry, w, h) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z); g.rotation.y = ry;
+  const bezel = new THREE.Mesh(new RoundedBoxGeometry(w + 0.16, h + 0.16, 0.08, 2, 0.03), M.metalDark);
+  bezel.castShadow = true;
+  g.add(bezel);
+  screen.plane.position.z = 0.045;
+  g.add(screen.plane);
+  const glow = new THREE.PointLight("#5cc2ff", 1.6, 4.5, 2);
+  glow.position.set(0, 0, 0.8);
+  g.add(glow);
+  return add(g);
+}
+
+// ------------------------------------------------------------- screen art
+const FONT = "'Share Tech Mono', ui-monospace, monospace";
+function scrBase(ctx, w, h, title, accent = "#4fc3ff") {
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, "#06182a"); g.addColorStop(1, "#030b15");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "rgba(79,195,255,0.08)"; ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = 0; y < h; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  ctx.fillStyle = accent; ctx.font = `bold ${Math.round(h * 0.085)}px ${FONT}`;
+  ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillText(title, w * 0.03, h * 0.05);
+  ctx.fillStyle = "rgba(255,255,255,0.03)";
+  for (let y = 0; y < h; y += 4) ctx.fillRect(0, y, w, 1);
+}
+const drawIntel = (ctx, w, h, s) => {
+  scrBase(ctx, w, h, "SIGINT FEED");
+  ctx.textAlign = "right"; ctx.fillStyle = "#8fd3ff"; ctx.font = `${Math.round(h * 0.075)}px ${FONT}`;
+  ctx.fillText(s.ticker || "NO TARGET", w * 0.97, h * 0.06); ctx.textAlign = "left";
+  const pts = s.trace || (s.trace = Array.from({ length: 40 }, (_, i) => 0.5 + Math.sin(i / 3) * 0.12 + (Math.random() - 0.5) * 0.1));
+  ctx.strokeStyle = "#4fc3ff"; ctx.lineWidth = 3; ctx.beginPath();
+  pts.forEach((p, i) => { const x = w * 0.04 + (i / (pts.length - 1)) * w * 0.5, y = h * (0.25 + p * 0.6); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.stroke();
+  ctx.fillStyle = "rgba(79,195,255,0.12)"; ctx.lineTo(w * 0.54, h * 0.95); ctx.lineTo(w * 0.04, h * 0.95); ctx.fill();
+  ctx.font = `${Math.round(h * 0.07)}px ${FONT}`;
+  const lines = (s.lines || []).slice(-6);
+  lines.forEach((l, i) => { ctx.fillStyle = i === lines.length - 1 ? "#e6f6ff" : "#5d8fb3"; ctx.fillText(l, w * 0.58, h * (0.22 + i * 0.12)); });
+};
+const drawWar = (ctx, w, h, s) => {
+  scrBase(ctx, w, h, "DEBATE", "#ffb547");
+  ctx.font = `bold ${Math.round(h * 0.2)}px ${FONT}`;
+  ctx.fillStyle = s.side === "bull" ? "#39d98a" : "#24412f"; ctx.fillText("BULL ▲", w * 0.05, h * 0.3);
+  ctx.textAlign = "right"; ctx.fillStyle = s.side === "bear" ? "#ff4d5e" : "#4a2329"; ctx.fillText("▼ BEAR", w * 0.95, h * 0.3);
+  ctx.textAlign = "center"; ctx.fillStyle = "#cfe3f5"; ctx.font = `${Math.round(h * 0.09)}px ${FONT}`;
+  ctx.fillText(s.status || "STANDBY", w / 2, h * 0.78); ctx.textAlign = "left";
+};
+const drawOps = (ctx, w, h, s) => {
+  scrBase(ctx, w, h, `OPERATION ${s.ticker || "—"}`, "#6fe0d2");
+  const lv = s.levels;
+  ctx.font = `${Math.round(h * 0.085)}px ${FONT}`;
+  if (!lv) { ctx.fillStyle = "#5d8fb3"; ctx.fillText(s.status || "AWAITING PLAN", w * 0.04, h * 0.4); return; }
+  [["TP", lv.tp, "#39d98a"], ["ENTRY", lv.entry, "#4fc3ff"], ["STOP", lv.stop, "#ff4d5e"]].forEach(([label, v, col], i) => {
+    const y = h * (0.3 + i * 0.22);
+    ctx.strokeStyle = col; ctx.setLineDash([10, 6]); ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(w * 0.42, y); ctx.lineTo(w * 0.96, y); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = col; ctx.fillText(`${label} ${v || "—"}`, w * 0.04, y - h * 0.05);
+  });
+};
+const drawRisk = (ctx, w, h, s) => {
+  scrBase(ctx, w, h, "RISK REVIEW", "#b69cff");
+  ["AGGR", "CONS", "NEUT"].forEach((code, i) => {
+    const turns = (s.turns || {})[code] || 0, x = w * (0.1 + i * 0.3), bh = Math.min(0.55, 0.12 + turns * 0.18) * h;
+    ctx.fillStyle = "#211a3d"; ctx.fillRect(x, h * 0.25, w * 0.18, h * 0.55);
+    ctx.fillStyle = s.active === code ? "#c9b6ff" : "#8f7cff"; ctx.fillRect(x, h * 0.8 - (turns ? bh : 0), w * 0.18, turns ? bh : 0);
+    ctx.fillStyle = "#cfc6ff"; ctx.font = `${Math.round(h * 0.08)}px ${FONT}`; ctx.fillText(code, x, h * 0.84);
+  });
+};
+const RATING_COLOR = { BUY: "#39d98a", OVERWEIGHT: "#39d98a", SELL: "#ff4d5e", UNDERWEIGHT: "#ff4d5e", HOLD: "#ffb547", REVIEW: "#ffb547" };
+const drawHQ = (ctx, w, h, s) => {
+  scrBase(ctx, w, h, "COMMAND DECISION", "#e8c35a");
+  ctx.textAlign = "center";
+  ctx.fillStyle = RATING_COLOR[s.rating] || "#5d7590";
+  ctx.font = `bold ${Math.round(h * (s.rating ? 0.36 : 0.13))}px ${FONT}`;
+  ctx.fillText(s.rating || s.status || "AWAITING ORDERS", w / 2, h * (s.rating ? 0.32 : 0.45));
+  ctx.textAlign = "left";
+};
+const drawMap = (ctx, w, h) => {
+  ctx.fillStyle = "#04202a"; ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "rgba(111,224,210,0.18)"; ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 24) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = 0; y < h; y += 24) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  ctx.strokeStyle = "#6fe0d2"; ctx.lineWidth = 3; ctx.beginPath();
+  for (let i = 0; i <= 60; i++) { const x = (i / 60) * w, y = h * (0.6 - 0.25 * Math.sin(i / 9) - i / 300 + (Math.random() - 0.5) * 0.04); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.stroke();
+  ctx.fillStyle = "#ffb547"; ctx.beginPath(); ctx.arc(w * 0.7, h * 0.32, 7, 0, 7); ctx.fill();
+  ctx.strokeStyle = "rgba(255,181,71,0.6)"; ctx.beginPath(); ctx.arc(w * 0.7, h * 0.32, 16, 0, 7); ctx.stroke();
+};
+
+// ---------------------------------------------------------------- the base
+const screens = {};
+const alarms = {};
+let stampObj, stampEl;
+
+function wallTex(len) {
+  const m = M.wall.clone();
+  m.map = M.wall.map.clone();
+  m.map.repeat.set(len / 3.6, 1);
+  m.map.needsUpdate = true;
+  return m;
+}
+
+function buildShell() {
+  // Earth and the cutaway slab.
+  block(-0.4, W + 0.4, -0.4, D + 0.4, -3.2, -0.35, M.earth, { cast: false });
+  block(-0.4, W + 0.4, -0.4, D + 0.4, -0.35, 0, M.slab, { cast: false });
+  // Back walls, thick, with a steel lip on top.
+  block(-0.4, 0, -0.4, D, 0, H, wallTex(D), { cast: false });
+  block(-0.4, W, -0.4, 0, 0, H, wallTex(W), { cast: false });
+  block(-0.55, W, -0.55, -0.25, H, H + 0.18, M.metalDark);
+  block(-0.55, -0.25, -0.55, D, H, H + 0.18, M.metalDark);
+  // Low kerbs where the base was cut open.
+  block(-0.4, W + 0.4, D, D + 0.4, 0, 0.22, M.wallDark);
+  block(W, W + 0.4, -0.4, D, 0, 0.22, M.wallDark);
+
+  // Pipes and a cable tray along the walls.
+  const pipeAlongX = (z, y, r, mat) => { const p = mesh(new THREE.CylinderGeometry(r, r, W, 14), mat, W / 2, y, z); p.rotation.z = Math.PI / 2; };
+  const pipeAlongZ = (x, y, r, mat) => { const p = mesh(new THREE.CylinderGeometry(r, r, D, 14), mat, x, y, D / 2); p.rotation.x = Math.PI / 2; };
+  pipeAlongX(0.18, 3.25, 0.08, M.pipe); pipeAlongX(0.38, 3.33, 0.06, M.pipeYellow); pipeAlongZ(0.18, 3.25, 0.08, M.pipe);
+  block(0, W, 0.05, 0.55, 2.95, 3.0, M.metalDark);
+  for (let x = 1.5; x < W; x += 3) block(x - 0.04, x + 0.04, 0, 0.55, 2.95, 3.25, M.metalDark);
+
+  // Room floors, signs, lights, alarms.
+  for (const [key, r] of Object.entries(ROOMS)) {
+    const tex = floorTex(r.floor);
+    tex.repeat.set((r.x1 - r.x0) / 2, (r.z1 - r.z0) / 2);
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42, metalness: 0.15 });
+    const f = mesh(new THREE.PlaneGeometry(r.x1 - r.x0, r.z1 - r.z0), mat, (r.x0 + r.x1) / 2, 0.002, (r.z0 + r.z1) / 2, { cast: false });
+    f.rotation.x = -Math.PI / 2;
+    roomSign(r);
+    roomLights(key, r);
   }
 
-  function roomAlarm(key, r) {
-    const [bx, by] = r.y0 === 0 ? iso((r.x0 + r.x1) / 2, 0.05, H - 0.4) : iso(0.05, (r.y0 + r.y1) / 2, H - 0.4);
-    const g = el("g", { class: "beacon" }, layers.walls);
-    if (key === "HQ") {   // HQ has no back wall of its own: a beacon on its corner post
-      const [hx, hy] = iso(29.6, 11.4, 3.2);
-      el("rect", { x: hx - 1.5, y: hy, width: 3, height: 3.2 * S, class: "post" }, layers.walls);
-      el("circle", { cx: hx, cy: hy - 3, r: 4.5, class: "beacon-light" }, g);
+  // Partitions: a solid lower wall, glass above, steel posts; gaps for doors.
+  const part = (x0, x1, z0, z1) => {
+    block(x0, x1, z0, z1, 0, 1.05, M.wallDark);
+    block(x0 - 0.01, x1 + 0.01, z0 - 0.01, z1 + 0.01, 1.05, 1.12, M.metal);
+    const glass = block(x0 + 0.03, x1 - 0.03, z0 + 0.03, z1 - 0.03, 1.12, 2.5, M.glass, { cast: false, receive: false });
+    glass.renderOrder = 2;
+    block(x0 - 0.01, x1 + 0.01, z0 - 0.01, z1 + 0.01, 2.5, 2.58, M.metal);
+    const along = x1 - x0 > z1 - z0, len = along ? x1 - x0 : z1 - z0, n = Math.max(1, Math.round(len / 2.2));
+    for (let i = 0; i <= n; i++) {
+      const p = (along ? x0 : z0) + (i / n) * len;
+      if (along) block(p - 0.05, p + 0.05, z0 - 0.02, z1 + 0.02, 0, 2.58, M.metal);
+      else block(x0 - 0.02, x1 + 0.02, p - 0.05, p + 0.05, 0, 2.58, M.metal);
+    }
+  };
+  const T = 0.12;
+  part(12 - T, 12 + T, 0, 7.6); part(12 - T, 12 + T, 9.6, 11);
+  part(21 - T, 21 + T, 0, 7.6); part(21 - T, 21 + T, 9.6, 11);
+  part(0, 5, 11 - T, 11 + T); part(7, 15.5, 11 - T, 11 + T); part(17.5, 25.5, 11 - T, 11 + T); part(27.5, 30, 11 - T, 11 + T);
+  part(13 - T, 13 + T, 11 + T, 17.5); part(13 - T, 13 + T, 19.5, 22);
+  // Hazard stripes across every doorway.
+  for (const [key, [x, z]] of Object.entries(DOORS)) {
+    const across = ["INTEL|WAR", "WAR|OPS", "TAC|HQ"].includes(key);
+    const s = mesh(new THREE.PlaneGeometry(2, 0.45), M.hazard, x, 0.004, z, { cast: false });
+    s.rotation.x = -Math.PI / 2;
+    if (across) s.rotation.z = Math.PI / 2;
+  }
+}
+
+function roomSign(r) {
+  const div = document.createElement("div");
+  div.className = "room-sign";
+  div.textContent = r.name;
+  const o = new CSS2DObject(div);
+  o.position.set((r.x0 + r.x1) / 2, 0.05, r.z1 - 0.5);
+  scene.add(o);
+}
+
+function roomLights(key, r) {
+  const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
+  const n = r.x1 - r.x0 > 12 ? 3 : 2;
+  for (let i = 0; i < n; i++) {
+    const x = r.x0 + ((i + 1) / (n + 1)) * (r.x1 - r.x0);
+    block(x - 0.9, x + 0.9, cz - 0.09, cz + 0.09, 3.05, 3.12, M.metalDark, { cast: false });
+    block(x - 0.85, x + 0.85, cz - 0.05, cz + 0.05, 3.0, 3.05, M.lightStrip, { cast: false, receive: false });
+    for (const dx of [-0.7, 0.7]) block(x + dx - 0.01, x + dx + 0.01, cz - 0.01, cz + 0.01, 3.12, H, M.cable, { cast: false });
+    const l = new THREE.PointLight("#d6ebff", 22, 10, 2);
+    l.position.set(x, 2.7, cz);
+    add(l);
+  }
+  // A red rotating alarm beacon, dark until something fails.
+  const beacon = new THREE.Group();
+  if (key === "HQ") { beacon.position.set(29.7, 2.45, 11.5); block(29.62, 29.78, 11.42, 11.58, 0, 2.45, M.metal); }
+  else if (r.z0 === 0) beacon.position.set(cx, 3.45, 0.15);
+  else beacon.position.set(0.15, 3.45, cz);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: "#5a1018", emissive: "#ff2030", emissiveIntensity: 0 }));
+  beacon.add(dome);
+  const spin = new THREE.SpotLight("#ff2a3a", 0, 14, 0.5, 0.6, 1.5);
+  const target = new THREE.Object3D(); target.position.set(1, -0.6, 0);
+  beacon.add(spin, target); spin.target = target;
+  add(beacon);
+  alarms[key] = { dome, spin, target, on: false };
+}
+
+function deskStation(x0, x1, z0, z1, chair) {
+  // Steel desk with a monitor pair, keyboard and a chair.
+  block(x0, x1, z0, z1, 0.72, 0.77, M.steelTop, { round: 0.02 });
+  for (const [x, z] of [[x0 + 0.06, z0 + 0.06], [x1 - 0.06, z0 + 0.06], [x0 + 0.06, z1 - 0.06], [x1 - 0.06, z1 - 0.06]]) block(x - 0.03, x + 0.03, z - 0.03, z + 0.03, 0, 0.72, M.metalDark);
+  block(x0 + 0.05, x1 - 0.05, z0 + 0.04, z0 + 0.08, 0.3, 0.72, M.metalDark);
+  const mon = [];
+  const cx = (x0 + x1) / 2;
+  for (const dx of (x1 - x0 > 3 ? [-1.1, -0.36, 0.36, 1.1] : [-0.36, 0.36])) {
+    const sx = cx + dx;
+    block(sx - 0.04, sx + 0.04, z0 + 0.17, z0 + 0.23, 0.77, 0.98, M.metalDark);
+    block(sx - 0.33, sx + 0.33, z0 + 0.16, z0 + 0.2, 0.92, 1.3, M.metalDark, { round: 0.015 });
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.34), new THREE.MeshBasicMaterial({ color: "#0b1622", toneMapped: false }));
+    scr.position.set(sx, 1.11, z0 + 0.205);
+    add(scr);
+    mon.push(scr);
+  }
+  block(cx - 0.3, cx + 0.3, z0 + 0.42, z0 + 0.6, 0.77, 0.79, M.chair);
+  if (chair) chairAt(chair[0], chair[1]);
+  return mon;
+}
+function chairAt(x, z, facing = Math.PI) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = facing;
+  const part = (w, h, d, px, py, pz, mat) => { const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) / 3), mat); m.position.set(px, py, pz); m.castShadow = true; m.receiveShadow = true; g.add(m); };
+  part(0.48, 0.07, 0.46, 0, 0.47, 0, M.chair);
+  part(0.46, 0.5, 0.06, 0, 0.78, -0.24, M.chair);
+  part(0.05, 0.42, 0.05, 0, 0.24, 0, M.metal);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.04), M.metal);
+    leg.position.set(Math.cos(a) * 0.14, 0.05, Math.sin(a) * 0.14); leg.rotation.y = -a; g.add(leg);
+  }
+  add(g);
+}
+
+const monitors = {};
+function buildFurniture() {
+  // INTEL CENTER
+  monitors["Market Analyst"] = deskStation(1.6, 3.9, 1.9, 3.0, [2.75, 3.95]);
+  monitors["News Analyst"] = deskStation(5.1, 7.4, 1.9, 3.0, [6.25, 3.95]);
+  monitors["Sentiment Analyst"] = deskStation(8.6, 10.9, 1.9, 3.0, [9.75, 3.95]);
+  monitors["Fundamentals Analyst"] = deskStation(2.2, 4.4, 7.1, 8.2, [3.3, 8.85]);
+  for (let z = 5.8; z < 10.4; z += 0.95) {   // filing cabinets
+    block(0.05, 0.75, z, z + 0.88, 0, 1.35, M.metal, { round: 0.02 });
+    for (let d = 0; d < 3; d++) block(0.75, 0.77, z + 0.34, z + 0.54, 0.25 + d * 0.42, 0.29 + d * 0.42, M.metalDark);
+  }
+  for (let x = 8.4; x < 11.4; x += 0.95) block(x, x + 0.88, 7.3, 8.7, 0, 2.2, M.rack, { round: 0.02 });   // archive servers
+  // radar console
+  block(5.5, 7.2, 7.6, 9.3, 0, 0.85, M.desk, { round: 0.04 });
+  screens.radar = makeScreen(1.3, 1.3, 256, (ctx, w, h, s) => {
+    ctx.fillStyle = "#021612"; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(57,217,138,0.4)"; ctx.lineWidth = 2;
+    for (const r of [0.15, 0.3, 0.45]) { ctx.beginPath(); ctx.arc(w / 2, h / 2, r * w, 0, 7); ctx.stroke(); }
+    if (ctx.createConicGradient) {
+      const g = ctx.createConicGradient(s.a || 0, w / 2, h / 2);
+      g.addColorStop(0, "rgba(57,217,138,0.75)"); g.addColorStop(0.15, "rgba(57,217,138,0)"); g.addColorStop(1, "rgba(57,217,138,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(w / 2, h / 2, w * 0.46, 0, 7); ctx.fill();
+    }
+    for (const [bx, by] of s.blips || []) { ctx.fillStyle = "#b7ffd9"; ctx.beginPath(); ctx.arc(bx * w, by * h, 3, 0, 7); ctx.fill(); }
+  });
+  screens.radar.state.blips = [[0.62, 0.35], [0.3, 0.6], [0.7, 0.68]];
+  screens.radar.plane.rotation.x = -Math.PI / 2;
+  screens.radar.plane.position.set(6.35, 0.86, 8.45);
+  add(screens.radar.plane);
+  let radarTick = 0;
+  animated.push((t, dt) => { radarTick += dt; if (radarTick > 1 / 24) { radarTick = 0; screens.radar.state.a = t * 1.6; screens.radar.redraw(); } });
+
+  // WAR ROOM: map table
+  block(14.4, 18.6, 3.8, 7.0, 0, 0.82, M.desk, { round: 0.05 });
+  screens.map = makeScreen(3.9, 2.9, 512, drawMap);
+  screens.map.plane.rotation.x = -Math.PI / 2;
+  screens.map.plane.position.set(16.5, 0.83, 5.4);
+  add(screens.map.plane);
+  const mapLight = new THREE.PointLight("#6fe0d2", 3, 4, 2); mapLight.position.set(16.5, 1.4, 5.4); add(mapLight);
+
+  // OPS CENTER: long plotting desk and server racks
+  monitors["Trader"] = deskStation(23.0, 28.2, 2.3, 3.5, [25.6, 4.5]);
+  for (let z = 5.0; z < 10.2; z += 1.0) block(28.75, 29.85, z, z + 0.92, 0, 2.3, M.rack, { round: 0.02 });
+
+  // TACTICAL REVIEW: holo table with light columns
+  const holoBase = mesh(new THREE.CylinderGeometry(1.85, 2.0, 0.82, 40), M.desk, 6.5, 0.41, 16.5);
+  holoBase.castShadow = true;
+  const holoTop = mesh(new THREE.CircleGeometry(1.75, 48), new THREE.MeshBasicMaterial({ color: "#2b2160", toneMapped: false }), 6.5, 0.825, 16.5, { cast: false });
+  holoTop.rotation.x = -Math.PI / 2;
+  const bars = [-0.8, 0, 0.8].map((dx) => {
+    const b = mesh(new THREE.BoxGeometry(0.4, 1, 0.4), new THREE.MeshBasicMaterial({ color: "#a28bff", transparent: true, opacity: 0.55, toneMapped: false, depthWrite: false }), 6.5 + dx, 0.83, 16.5, { cast: false, receive: false });
+    b.scale.y = 0.05;
+    return b;
+  });
+  screens.holoBars = bars;
+  const holoLight = new THREE.PointLight("#8f7cff", 4, 5, 2); holoLight.position.set(6.5, 1.6, 16.5); add(holoLight);
+  animated.push((t) => bars.forEach((b, i) => { b.material.opacity = 0.4 + 0.2 * Math.sin(t * 2 + i); b.position.y = 0.83 + b.scale.y / 2; }));
+
+  // COMMANDER HQ: wooden desk, chair, rug, flags
+  block(19.2, 24.8, 15.0, 16.3, 0.74, 0.8, M.wood, { round: 0.02 });
+  block(19.3, 19.6, 15.05, 16.25, 0, 0.74, M.wood); block(24.4, 24.7, 15.05, 16.25, 0, 0.74, M.wood);
+  block(19.6, 24.4, 16.1, 16.2, 0.2, 0.74, M.wood);
+  const rug = mesh(new THREE.PlaneGeometry(7, 5), new THREE.MeshStandardMaterial({ color: "#3a1d22", roughness: 1 }), 22, 0.006, 16.4, { cast: false });
+  rug.rotation.x = -Math.PI / 2;
+  chairAt(22, 13.55, 0);
+  for (const [x, color] of [[18.4, "#2e5a99"], [25.8, "#a8843f"]]) flag(x, 12.4, color);
+}
+
+function flag(x, z, color) {
+  mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.6, 10), M.metal, x, 1.3, z);
+  mesh(new THREE.SphereGeometry(0.05, 10, 8), M.gold, x, 2.62, z);
+  mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.08, 16), M.metalDark, x, 0.04, z);
+  const geo = new THREE.PlaneGeometry(1.1, 0.7, 14, 6);
+  mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide }), x + 0.57, 2.15, z);
+  const base = geo.attributes.position.array.slice();
+  animated.push((t) => {
+    const p = geo.attributes.position.array;
+    for (let i = 0; i < p.length; i += 3) p[i + 2] = Math.sin(base[i] * 5 - t * 3 + x) * 0.07 * ((base[i] + 0.55) / 1.1);
+    geo.attributes.position.needsUpdate = true;
+    geo.computeVertexNormals();
+  });
+}
+
+function buildScreens() {
+  screens.intel = makeScreen(5.4, 1.7, 1024, drawIntel);
+  screenFrame(screens.intel, 6.25, 2.1, 0.06, 0, 5.4, 1.7);
+  screens.war = makeScreen(4.6, 1.5, 1024, drawWar);
+  screenFrame(screens.war, 16.5, 2.15, 0.06, 0, 4.6, 1.5);
+  screens.ops = makeScreen(5.0, 1.6, 1024, drawOps);
+  screenFrame(screens.ops, 25.4, 2.1, 0.06, 0, 5.0, 1.6);
+  screens.risk = makeScreen(5.0, 1.6, 1024, drawRisk);
+  screenFrame(screens.risk, 0.06, 2.1, 16.5, Math.PI / 2, 5.0, 1.6);
+  // HQ: a free-standing display on the right, turned toward the room.
+  screens.hq = makeScreen(3.2, 1.3, 1024, drawHQ);
+  mesh(new THREE.BoxGeometry(0.12, 1.4, 0.12), M.metalDark, 27.9, 0.7, 19.4);
+  mesh(new THREE.BoxGeometry(0.7, 0.05, 0.5), M.metalDark, 27.9, 0.025, 19.4);
+  screenFrame(screens.hq, 27.9, 2.05, 19.4, 0.55, 3.2, 1.3);
+
+  // The stamp the general brings down (an HTML overlay pinned above the desk).
+  const anchor = document.createElement("div");
+  anchor.className = "anchor3d center";
+  const div = document.createElement("div");
+  div.className = "stamp3d";
+  anchor.appendChild(div);
+  stampObj = new CSS2DObject(anchor);
+  stampEl = div;
+  stampObj.position.set(22, 3.7, 15.2);
+  scene.add(stampObj);
+}
+
+// ------------------------------------------------------------------ soldiers
+let G;   // shared soldier geometry, built once
+function soldierGeo() {
+  G = {
+    thigh: new THREE.CapsuleGeometry(0.085, 0.3, 4, 10),
+    shin: new THREE.CapsuleGeometry(0.075, 0.32, 4, 10),
+    boot: new RoundedBoxGeometry(0.15, 0.1, 0.27, 2, 0.04),
+    torso: new RoundedBoxGeometry(0.42, 0.56, 0.26, 3, 0.09),
+    upperArm: new THREE.CapsuleGeometry(0.06, 0.24, 4, 10),
+    foreArm: new THREE.CapsuleGeometry(0.055, 0.22, 4, 10),
+    hand: new THREE.SphereGeometry(0.055, 10, 8),
+    head: new THREE.SphereGeometry(0.115, 20, 16),
+    neck: new THREE.CylinderGeometry(0.05, 0.055, 0.08, 10),
+    belt: new THREE.BoxGeometry(0.44, 0.06, 0.28),
+    helmet: new THREE.SphereGeometry(0.135, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+    capTop: new THREE.CylinderGeometry(0.125, 0.12, 0.08, 18),
+    brim: new THREE.BoxGeometry(0.16, 0.015, 0.1),
+    peakTop: new THREE.CylinderGeometry(0.15, 0.12, 0.07, 20),
+    beret: new THREE.SphereGeometry(0.13, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2.4),
+    pocket: new THREE.BoxGeometry(0.1, 0.08, 0.02),
+    folder: new THREE.BoxGeometry(0.24, 0.3, 0.03),
+    star: new THREE.OctahedronGeometry(0.025),
+    bar: new THREE.BoxGeometry(0.14, 0.03, 0.02),
+  };
+}
+
+class Soldier {
+  constructor(spec, opts = {}) {
+    this.root = new THREE.Group();
+    const uni = new THREE.MeshStandardMaterial({ color: spec.uniform, roughness: 0.85 });
+    const uniDark = new THREE.MeshStandardMaterial({ color: new THREE.Color(spec.uniform).multiplyScalar(0.65), roughness: 0.85 });
+    const skin = new THREE.MeshStandardMaterial({ color: spec.skin, roughness: 0.55 });
+    this.materials = [uni, uniDark, skin];
+    const part = (geo, mat, parent, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; parent.add(m); return m; };
+
+    this.hips = new THREE.Group(); this.hips.position.y = 0.93; this.root.add(this.hips);
+    this.legs = [-1, 1].map((side) => {
+      const hip = new THREE.Group(); hip.position.set(side * 0.11, 0, 0); this.hips.add(hip);
+      part(G.thigh, M.trousers, hip, 0, -0.22, 0);
+      const knee = new THREE.Group(); knee.position.set(0, -0.45, 0); hip.add(knee);
+      part(G.shin, M.trousers, knee, 0, -0.2, 0);
+      part(G.boot, M.boot, knee, 0, -0.43, 0.05);
+      return { hip, knee };
+    });
+    this.chest = new THREE.Group(); this.hips.add(this.chest);
+    part(G.belt, M.belt, this.chest, 0, 0.03, 0);
+    part(G.torso, uni, this.chest, 0, 0.3, 0);
+    part(G.pocket, uniDark, this.chest, -0.11, 0.42, 0.135);
+    part(G.pocket, uniDark, this.chest, 0.11, 0.42, 0.135);
+    if (spec.rank === "general") for (const dx of [-0.08, 0, 0.08]) part(G.star, M.gold, this.chest, dx, 0.5, 0.135);
+    if (spec.rank === "officer") part(G.bar, M.gold, this.chest, 0, 0.5, 0.135);
+    part(G.neck, skin, this.chest, 0, 0.61, 0);
+    this.head = new THREE.Group(); this.head.position.set(0, 0.74, 0); this.chest.add(this.head);
+    part(G.head, skin, this.head, 0, 0, 0);
+    const hatColor = spec.rank === "general" ? "#16243d" : spec.rank === "officer" ? "#5e4a24" : new THREE.Color(spec.uniform).multiplyScalar(0.55);
+    const hat = new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.7 });
+    this.materials.push(hat);
+    if (spec.hat === "helmet") part(G.helmet, hat, this.head, 0, 0.02, 0);
+    else if (spec.hat === "peak") {
+      part(G.peakTop, hat, this.head, 0, 0.11, -0.01); part(G.brim, M.belt, this.head, 0, 0.075, 0.11);
+      if (spec.rank === "general") part(G.bar, M.gold, this.head, 0, 0.11, 0.14);
+    } else if (spec.hat === "beret") { part(G.beret, hat, this.head, -0.02, 0.05, 0).rotation.z = 0.25; }
+    else { part(G.capTop, hat, this.head, 0, 0.09, 0); part(G.brim, hat, this.head, 0, 0.06, 0.11); }
+    this.arms = [-1, 1].map((side) => {
+      const shoulder = new THREE.Group(); shoulder.position.set(side * 0.27, 0.5, 0); this.chest.add(shoulder);
+      part(G.upperArm, uni, shoulder, 0, -0.15, 0);
+      const elbow = new THREE.Group(); elbow.position.set(0, -0.31, 0); shoulder.add(elbow);
+      part(G.foreArm, uni, elbow, 0, -0.14, 0);
+      part(G.hand, skin, elbow, 0, -0.3, 0);
+      return { shoulder, elbow };
+    });
+    if (opts.courier) part(G.folder, M.folder, this.arms[1].elbow, 0.02, -0.3, 0.1).rotation.x = 0.2;
+    this.courier = !!opts.courier;
+    this.pose = "stand";
+    this.mode = "idle";
+    this.phase = Math.random() * 10;
+  }
+  update(t, dt, moving) {
+    const p = this.phase + t;
+    let hipsY = 0.93, chestTilt = 0, headNod = 0;
+    const legs = [[0, 0], [0, 0]];
+    let arms = [[0, 0, 0], [0, 0, 0]];   // shoulder x, shoulder z, elbow x
+    if (moving) {
+      const s = Math.sin(p * 9);
+      legs[0] = [s * 0.55, Math.max(0, -s) * 0.7]; legs[1] = [-s * 0.55, Math.max(0, s) * 0.7];
+      hipsY = 0.93 + Math.abs(Math.cos(p * 9)) * 0.03;
+      arms = [[-s * 0.45, 0.05, -0.25], [s * 0.45, -0.05, -0.25]];
+    } else if (this.pose === "sit") {
+      hipsY = 0.52; legs[0] = [-1.5, 1.5]; legs[1] = [-1.5, 1.5]; chestTilt = 0.08;
+      if (this.mode === "working") {
+        const k = Math.sin(p * 18) * 0.06;
+        arms = [[-0.9 + k, 0.12, -0.75], [-0.9 - k, -0.12, -0.75]];
+        headNod = 0.12 + Math.sin(p * 1.3) * 0.04;
+      } else arms = [[-0.35, 0.08, -0.9], [-0.35, -0.08, -0.9]];
+    } else if (this.mode === "working") {   // standing and arguing
+      const g = Math.sin(p * 2.6);
+      arms = [[-0.3 + g * 0.25, 0.15, -0.9 + g * 0.3], [-0.15, -0.1, -0.4]];
+      headNod = Math.sin(p * 4) * 0.06; chestTilt = 0.05 + Math.sin(p * 1.7) * 0.03;
     } else {
-      el("circle", { cx: bx, cy: by, r: 4.5, class: "beacon-light" }, g);
+      hipsY = 0.93 + Math.sin(p * 1.6) * 0.012;
+      arms = [[0.02, 0.06, -0.08], [0.02, -0.06, -0.08]];
+      headNod = Math.sin(p * 0.7) * 0.05;
     }
-    beacons[key] = g;
+    if (this.courier) arms[1] = [-0.6, -0.05, -1.3];
+    const k = Math.min(1, dt * 10);
+    const ease = (obj, key, v) => { obj[key] += (v - obj[key]) * k; };
+    ease(this.hips.position, "y", hipsY);
+    ease(this.chest.rotation, "x", chestTilt);
+    ease(this.head.rotation, "x", headNod);
+    this.legs.forEach((l, i) => { ease(l.hip.rotation, "x", legs[i][0]); ease(l.knee.rotation, "x", legs[i][1]); });
+    this.arms.forEach((a, i) => { ease(a.shoulder.rotation, "x", arms[i][0]); ease(a.shoulder.rotation, "z", arms[i][1]); ease(a.elbow.rotation, "x", arms[i][2]); });
   }
-
-  function desk(x0, x1, y0, y1, chair) {
-    box(layers.scene, x0, x1, y0, y1, 0, 0.78, "desk");
-    // Monitor: a thin upright panel at the desk's back edge.
-    const mx0 = (x0 + x1) / 2 - 0.7, mx1 = (x0 + x1) / 2 + 0.7;
-    const mon = el("polygon", { class: "monitor", points: pts([[mx0, y0 + 0.25, 0.8], [mx1, y0 + 0.25, 0.8], [mx1, y0 + 0.25, 1.75], [mx0, y0 + 0.25, 1.75]]) }, layers.scene);
-    sortables.push({ x0: mx0, x1: mx1, y0: y0 + 0.2, y1: y0 + 0.3, g: mon, after: true });
-    monitors.push(mon);
-    if (chair) box(layers.scene, chair[0] - 0.45, chair[0] + 0.45, chair[1] - 0.2, chair[1] + 0.35, 0, 0.5, "chair");
+  fade(off) {
+    for (const m of this.materials) { m.transparent = off; m.opacity = off ? 0.25 : 1; }
   }
+}
 
-  function buildFurniture() {
-    const L = layers;
-    // INTEL: three consoles on the back wall, the records desk, archive racks, radar.
-    desk(1.6, 3.9, 1.9, 3.0, [2.75, 3.75]);
-    desk(5.1, 7.4, 1.9, 3.0, [6.25, 3.75]);
-    desk(8.6, 10.9, 1.9, 3.0, [9.75, 3.75]);
-    desk(2.2, 4.4, 7.2, 8.2, [3.3, 8.6]);
-    for (let y = 5.8; y < 10.5; y += 1.25) box(L.scene, 0.15, 1.05, y, y + 1.05, 0, 2.0, "cabinet");
-    for (let x = 8.4; x < 11.4; x += 1.0) box(L.scene, x, x + 0.9, 7.4, 8.8, 0, 2.5, "rack");
-    box(L.scene, 5.5, 7.2, 7.6, 9.3, 0, 0.85, "console");
-    const radar = el("g", { transform: `matrix(${C} 0.5 ${-C} 0.5 ${iso(6.35, 8.45, 0.86).join(" ")})` }, L.scene);
-    el("circle", { r: 13, class: "radar-disc" }, radar);
-    el("circle", { r: 8, class: "radar-ring" }, radar);
-    el("path", { d: "M0 0 L13 0 A13 13 0 0 0 9.2 -9.2 Z", class: "radar-sweep" }, radar);
-    sortables.push({ x0: 5.5, x1: 7.2, y0: 7.6, y1: 9.3, g: radar, after: true });
-
-    // WAR ROOM: the map table.
-    box(L.scene, 14.4, 18.6, 3.8, 7.0, 0, 0.85, "map-table");
-    const map = el("g", { transform: `matrix(${C} 0.5 ${-C} 0.5 ${iso(14.6, 4.0, 0.86).join(" ")})` }, L.scene);
-    el("rect", { width: 3.8 * S, height: 2.8 * S, rx: 3, class: "map-top" }, map);
-    el("path", { d: "M6 30 C 18 10, 30 40, 44 16 S 58 20, 60 8", class: "map-line" }, map);
-    el("circle", { cx: 44, cy: 16, r: 3, class: "map-pin" }, map);
-    sortables.push({ x0: 14.4, x1: 18.6, y0: 3.8, y1: 7.0, g: map, after: true });
-
-    // OPS CENTER: the plotting desk and server racks.
-    desk(23.0, 28.2, 2.4, 3.6, [25.6, 4.3]);
-    for (let y = 5.0; y < 10.2; y += 1.0) box(L.scene, 28.7, 29.8, y, y + 0.9, 0, 2.5, "rack");
-
-    // TACTICAL REVIEW: the holo table.
-    box(L.scene, 4.6, 8.4, 14.6, 18.4, 0, 0.85, "holo-table");
-    const holo = el("g", { transform: `matrix(${C} 0.5 ${-C} 0.5 ${iso(4.8, 14.8, 0.86).join(" ")})` }, L.scene);
-    el("rect", { width: 3.4 * S, height: 3.4 * S, rx: 4, class: "holo-top" }, holo);
-    for (let i = 0; i < 3; i++) el("rect", { x: 10 + i * 13, y: 34 - i * 8, width: 8, height: 12 + i * 8, class: "holo-bar", "data-i": i }, holo);
-    sortables.push({ x0: 4.6, x1: 8.4, y0: 14.6, y1: 18.4, g: holo, after: true });
-
-    // COMMANDER HQ: the general's desk and two flags.
-    box(L.scene, 19.2, 24.8, 15.0, 16.4, 0, 0.82, "hq-desk");
-    for (const [fx, fy, cls] of [[18.4, 12.6, "flag-a"], [25.8, 12.6, "flag-b"]]) {
-      const g = el("g", {}, L.scene);
-      const [px, py] = iso(fx, fy, 0);
-      el("rect", { x: px - 0.8, y: py - 2.6 * S, width: 1.6, height: 2.6 * S, class: "flag-pole" }, g);
-      el("path", { d: `M${px + 0.8} ${py - 2.55 * S} q 6 -3 12 0 t 12 0 v 11 q -6 -3 -12 0 t -12 0 z`, class: `flag ${cls}` }, g);
-      sortables.push({ x0: fx - 0.1, x1: fx + 0.1, y0: fy - 0.1, y1: fy + 0.1, g });
-    }
+// An agent: a soldier with a name tag, a speech bubble and a walking path.
+class Actor {
+  constructor(name, spec) {
+    this.name = name;
+    this.spec = spec;
+    this.soldier = new Soldier(spec);
+    this.root = this.soldier.root;
+    [this.x, this.z] = spec.home;
+    this.root.position.set(this.x, 0, this.z);
+    this.faceToward(spec.look[0], spec.look[1], true);
+    add(this.root);
+    this.path = [];
+    const tag = document.createElement("div");
+    tag.innerHTML = `<i></i>${spec.code}`;
+    tag.title = `${name} · ${ROOMS[spec.room].name}`;
+    this.tagEl = tag;
+    const tagObj = new CSS2DObject(tag);
+    tagObj.position.set(0, 2.1, 0);
+    this.root.add(tagObj);
+    const anchor = document.createElement("div");
+    anchor.className = "anchor3d";
+    this.bubbleEl = document.createElement("div");
+    this.bubbleEl.className = "bubble3d";
+    anchor.appendChild(this.bubbleEl);
+    const bubble = new CSS2DObject(anchor);
+    bubble.position.set(0, 2.35, 0);
+    this.root.add(bubble);
+    this.setStatus("idle");
   }
-
-  function buildScreens() {
-    const L = layers;
-    // INTEL feed
-    let p = wallPanel(L.walls, "x", 1.4, 11.1, 2.4, 5.2, "screen");
-    text(p.g, 8, 13, "SIGINT FEED", "scr-title");
-    screens.intelTicker = text(p.g, p.w - 8, 13, "", "scr-title", { "text-anchor": "end" });
-    el("path", { d: `M8 ${p.h - 10} L30 ${p.h - 18} L52 ${p.h - 14} L74 ${p.h - 26} L96 ${p.h - 22} L118 ${p.h - 32} L140 ${p.h - 24}`, class: "scr-line" }, p.g);
-    screens.intelLines = [0, 1, 2].map((i) => text(p.g, 150, 24 + i * 9, "", "scr-small"));
-    // WAR ROOM
-    p = wallPanel(L.walls, "x", 12.8, 20.2, 2.6, 5.2, "screen");
-    text(p.g, 8, 13, "DEBATE", "scr-title");
-    screens.bull = text(p.g, 10, 27, "BULL ▲", "scr-big bull");
-    screens.bear = text(p.g, p.w - 10, 27, "▼ BEAR", "scr-big bear", { "text-anchor": "end" });
-    screens.warStatus = text(p.g, p.w / 2, p.h - 4, "STANDBY", "scr-small", { "text-anchor": "middle" });
-    // OPS CENTER
-    p = wallPanel(L.walls, "x", 21.8, 29.4, 2.4, 5.2, "screen");
-    screens.opsTitle = text(p.g, 8, 13, "OPERATION —", "scr-title");
-    screens.opsLevels = [0, 1, 2].map((i) => text(p.g, 10, 26 + i * 9.5, "", "scr-small"));
-    screens.opsLines = el("g", {}, p.g);
-    screens.opsSize = [p.w, p.h];
-    // TACTICAL
-    p = wallPanel(L.walls, "y", 12.2, 21.2, 2.4, 5.0, "screen");
-    text(p.g, 8, 13, "RISK REVIEW", "scr-title");
-    screens.risk = ["AGGR", "CONS", "NEUT"].map((code, i) => {
-      text(p.g, 10 + i * 46, p.h - 6, code, "scr-small");
-      return el("rect", { x: 10 + i * 46, y: p.h - 14, width: 34, height: 0, class: "scr-bar" }, p.g);
+  faceToward(x, z, instant) {
+    this.targetYaw = Math.atan2(x - this.x, z - this.z);
+    if (instant) this.root.rotation.y = this.targetYaw;
+  }
+  walkTo(points, done) {
+    this.soldier.pose = "stand";
+    this.path = points.map((p) => p.slice());
+    this.onArrive = done;
+  }
+  goToPost(then) {
+    this.walkTo([...(this.spec.via || []), this.spec.spot], () => {
+      this.faceToward(...this.spec.look);
+      if (this.spec.seated) this.soldier.pose = "sit";
+      if (then) then();
     });
-    screens.riskBase = p.h - 14;
-    // COMMANDER HQ: a display standing on HQ's right side, facing the room.
-    box(L.scene, 29.35, 29.65, 16.7, 17.3, 0, 1.0, "partition");
-    const hq = el("g", { class: "screen hq" }, L.scene);
-    const o = iso(29.5, 20.6, 3.7);
-    hq.setAttribute("transform", `matrix(${C} -0.5 0 1 ${o[0].toFixed(1)} ${o[1].toFixed(1)})`);
-    const hw = 7.2 * S, hh = 2.7 * S;
-    el("rect", { x: 0, y: 0, width: hw, height: hh, rx: 3, class: "screen-bg" }, hq);
-    text(hq, 8, 13, "COMMAND DECISION", "scr-title");
-    screens.rating = text(hq, hw / 2, 32, "AWAITING ORDERS", "scr-rating", { "text-anchor": "middle" });
-    sortables.push({ x0: 29.4, x1: 29.6, y0: 13.4, y1: 20.6, g: hq });
-
-    // The stamp the general brings down on the decision.
-    const [sx, sy] = iso(23, 17.5, 1.5);
-    const holder = el("g", { transform: `translate(${sx.toFixed(1)} ${sy.toFixed(1)}) rotate(-12)` }, layers.overlay);
-    stamp = el("g", { class: "stamp" }, holder);
-    el("rect", { x: -62, y: -20, width: 124, height: 40, rx: 5, class: "stamp-box" }, stamp);
-    stamp.label = text(stamp, 0, 9, "", "stamp-text", { "text-anchor": "middle" });
   }
-
-  // ------------------------------------------------------------------ actors
-  function soldier(spec, opts = {}) {
-    const g = el("g", { class: "soldier" });
-    const body = el("g", { class: "body" }, g);
-    el("ellipse", { cx: 0, cy: 0, rx: 7, ry: 3, class: "shadow" }, g);
-    g.insertBefore(g.lastChild, body);
-    const legs = el("g", { class: "legs" }, body);
-    el("rect", { x: -4.6, y: -12, width: 3.8, height: 12, rx: 1.4, class: "leg leg-l" }, legs);
-    el("rect", { x: 0.8, y: -12, width: 3.8, height: 12, rx: 1.4, class: "leg leg-r" }, legs);
-    const upper = el("g", { class: "upper" }, body);
-    el("rect", { x: -8.4, y: -23, width: 2.8, height: 10.5, rx: 1.4, fill: spec.uniform, class: "arm arm-l" }, upper);
-    el("rect", { x: 5.6, y: -23, width: 2.8, height: 10.5, rx: 1.4, fill: spec.uniform, class: "arm arm-r" }, upper);
-    el("rect", { x: -6.2, y: -24.5, width: 12.4, height: 13.5, rx: 3.2, fill: spec.uniform, class: "torso" }, upper);
-    el("rect", { x: -6.2, y: -13.4, width: 12.4, height: 2, class: "belt" }, upper);
-    if (spec.rank === "general") {
-      for (const dx of [-3.2, 0, 3.2]) el("path", { d: `M${dx} -21.5 l1 2 h2.1 l-1.7 1.3 .7 2.1 -2.1 -1.3 -2.1 1.3 .7 -2.1 -1.7 -1.3 h2.1z`, class: "star" }, upper);
-    } else if (spec.rank === "officer") {
-      el("rect", { x: -4.6, y: -21.6, width: 9.2, height: 2, class: "star" }, upper);
-    } else if (!opts.courier) {
-      el("rect", { x: 1.2, y: -21.8, width: 3.6, height: 2.6, rx: 0.6, class: "patch" }, upper);
-    }
-    if (opts.courier) el("rect", { x: 3.6, y: -18, width: 8, height: 10, rx: 1, class: "folder" }, upper);
-    el("circle", { cx: 0, cy: -29.5, r: 5.2, fill: spec.skin, class: "head" }, upper);
-    const hatColor = spec.rank === "general" ? "#16294a" : spec.rank === "officer" ? "#6d5426" : "#1f2b3b";
-    el("path", { d: "M-5.8 -31 a5.8 4.6 0 0 1 11.6 0 v1 h-11.6z", fill: hatColor, class: "hat" }, upper);
-    el("rect", { x: -6.6, y: -31, width: 13.2, height: 1.6, rx: 0.8, fill: hatColor, class: "brim" }, upper);
-    return g;
-  }
-
-  class Actor {
-    constructor(name, spec) {
-      this.name = name;
-      this.spec = spec;
-      [this.x, this.y] = spec.home;
-      this.path = [];
-      this.g = soldier(spec);
-      this.g.dataset.agent = name;
-      this.g.classList.add(`room-${spec.room.toLowerCase()}`);
-      const title = el("title", {}, this.g);
-      title.textContent = `${name} · ${ROOMS[spec.room].name}`;
-      layers.scene.appendChild(this.g);
-      this.sort = { x0: 0, x1: 0, y0: 0, y1: 0, g: this.g, actor: this };
-      sortables.push(this.sort);
-      this.tag = el("g", { class: "tag" }, layers.overlay);
-      el("rect", { x: -13, y: -8, width: 26, height: 10, rx: 2, class: "tag-bg" }, this.tag);
-      text(this.tag, 0, -0.6, spec.code, "tag-text", { "text-anchor": "middle" });
-      this.dot = el("circle", { cx: 16, cy: -3, r: 2.4, class: "tag-dot" }, this.tag);
-      this.bubble = null;
-      this.place();
-    }
-    place() {
-      const [sx, sy] = iso(this.x, this.y);
-      const seat = this.g.classList.contains("seated") ? 5 : 0;
-      this.g.setAttribute("transform", `translate(${sx.toFixed(1)} ${(sy + 0).toFixed(1)})`);
-      this.tag.setAttribute("transform", `translate(${sx.toFixed(1)} ${(sy - 40 + seat).toFixed(1)})`);
-      if (this.bubble) this.bubble.setAttribute("transform", `translate(${sx.toFixed(1)} ${(sy - 52 + seat).toFixed(1)})`);
-      Object.assign(this.sort, { x0: this.x - 0.3, x1: this.x + 0.3, y0: this.y - 0.3, y1: this.y + 0.3 });
-      needSort = true;
-    }
-    walkTo(points, done) {
-      this.g.classList.remove("seated");
-      this.path = points.map((p) => p.slice());
-      this.onArrive = done;
-      this.g.classList.toggle("walking", this.path.length > 0);
-    }
-    step(dt) {
-      if (!this.path.length) return;
-      const [tx, ty] = this.path[0];
-      const dx = tx - this.x, dy = ty - this.y, dist = Math.hypot(dx, dy);
-      const move = WALK_SPEED * dt;
+  step(t, dt) {
+    let moving = false;
+    if (this.path.length) {
+      const [tx, tz] = this.path[0];
+      const dx = tx - this.x, dz = tz - this.z, dist = Math.hypot(dx, dz), move = WALK * dt;
+      if (dist > 0.01) this.faceToward(tx, tz);
       if (dist <= move) {
-        [this.x, this.y] = [tx, ty];
-        this.path.shift();
-        if (!this.path.length) {
-          this.g.classList.remove("walking");
-          const cb = this.onArrive;
-          this.onArrive = null;
-          if (cb) cb();
-        }
-      } else {
-        this.x += (dx / dist) * move;
-        this.y += (dy / dist) * move;
+        this.x = tx; this.z = tz; this.path.shift();
+        if (!this.path.length && this.onArrive) { const cb = this.onArrive; this.onArrive = null; cb(); }
+      } else { this.x += (dx / dist) * move; this.z += (dz / dist) * move; moving = true; }
+    }
+    let dy = this.targetYaw - this.root.rotation.y;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    this.root.rotation.y += dy * Math.min(1, dt * 8);
+    this.root.position.set(this.x, 0, this.z);
+    this.soldier.update(t, dt, moving);
+  }
+  setStatus(status) {
+    this.status = status;
+    this.soldier.mode = status;
+    this.tagEl.className = `tag3d ${status}`;
+    this.soldier.fade(status === "off");
+  }
+  say(text, kind = "talk", ms = 4000) {
+    this.bubbleEl.className = `bubble3d show ${kind}`;
+    this.bubbleEl.textContent = text;
+    clearTimeout(this.hushTimer);
+    if (ms) this.hushTimer = setTimeout(() => this.hush(), ms);
+  }
+  hush() { this.bubbleEl.className = "bubble3d"; }
+}
+
+const actors = {};
+const couriers = new Set();
+function sendCourier(routeKey) {
+  const route = ROUTES[routeKey];
+  if (!route) return;
+  const spec = { uniform: "#4b5b6e", skin: ["#e0b48f", "#8d5a3b", "#c99a74"][couriers.size % 3], hat: "cap" };
+  const s = new Soldier(spec, { courier: true });
+  const c = { soldier: s, x: route[0][0], z: route[0][1], path: route.slice(1).map((p) => p.slice()) };
+  s.root.position.set(c.x, 0, c.z);
+  add(s.root);
+  couriers.add(c);
+}
+function stepCourier(c, t, dt) {
+  const [tx, tz] = c.path[0];
+  const dx = tx - c.x, dz = tz - c.z, dist = Math.hypot(dx, dz), move = WALK * 1.25 * dt;
+  if (dist > 0.01) c.soldier.root.rotation.y = Math.atan2(dx, dz);
+  if (dist <= move) { c.x = tx; c.z = tz; c.path.shift(); } else { c.x += (dx / dist) * move; c.z += (dz / dist) * move; }
+  c.soldier.root.position.set(c.x, 0, c.z);
+  c.soldier.update(t, dt, true);
+  if (!c.path.length) { scene.remove(c.soldier.root); couriers.delete(c); }
+}
+
+// ---------------------------------------------------------- run → scene
+let log = () => {}, onDecision = () => {};
+let warRound = 0;
+
+function setMonitors(agent, mode) {
+  const color = { off: "#0b1622", on: "#2a8fd6", busy: "#58c9ff", done: "#1f9e66" }[mode];
+  for (const m of monitors[agent] || []) { m.material.color.set(color); m.userData.mode = mode; }
+}
+function setAlarm(room, on) { if (alarms[room]) alarms[room].on = on; }
+
+function reset() {
+  for (const a of Object.values(actors)) {
+    a.hush(); a.path = []; a.soldier.pose = "stand";
+    [a.x, a.z] = a.spec.home;
+    a.root.position.set(a.x, 0, a.z);
+    a.faceToward(...a.spec.look, true);
+    a.setStatus("idle");
+  }
+  for (const c of couriers) scene.remove(c.soldier.root);
+  couriers.clear();
+  Object.keys(monitors).forEach((k) => setMonitors(k, "off"));
+  Object.keys(alarms).forEach((k) => setAlarm(k, false));
+  Object.assign(screens.intel.state, { ticker: "", lines: [] }); screens.intel.redraw();
+  Object.assign(screens.war.state, { side: null, status: "STANDBY" }); screens.war.redraw();
+  Object.assign(screens.ops.state, { ticker: "", levels: null, status: "AWAITING PLAN" }); screens.ops.redraw();
+  Object.assign(screens.risk.state, { turns: {}, active: null }); screens.risk.redraw();
+  Object.assign(screens.hq.state, { rating: null, status: "AWAITING ORDERS" }); screens.hq.redraw();
+  screens.holoBars.forEach((b) => (b.scale.y = 0.05));
+  stampEl.className = "stamp3d";
+  warRound = 0;
+}
+
+const clean = (s) => String(s || "").replace(/^#+.*$/gm, "").replace(/\*\*[^*]+\*\*:?/g, "").replace(/[#*_`>|]/g, "").replace(/\s+/g, " ").trim();
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+function snippet(outputs) {
+  const v = outputs && Object.values(outputs).find((s) => typeof s === "string" && s.trim());
+  return v ? clean(v) : "";
+}
+
+// Entry / stop / take-profit read from the decision. Labelled fields win
+// ("**Entry Price**: 189.5"), then the labelled line's stated price, then prose.
+function levels(textIn) {
+  const t = String(textIn || "");
+  const NUM = "([\\d,]+(?:\\.\\d+)?)";
+  const cl = (v) => (v ? v.replace(/,/g, "") : null);
+  const first = (...res) => { for (const re of res) { const m = t.match(re); if (m) return cl(m[1]); } return null; };
+  const lineOf = (label) => { const m = t.match(new RegExp(`\\*\\*${label}\\*\\*\\s*:?([^\\n]*)`, "i")); return m ? m[1] : ""; };
+  const priceIn = (line, preferred) => {
+    if (!line) return null;
+    const pick = line.match(new RegExp(`(?:${preferred})\\s*\\$?\\s?${NUM}`, "i"));
+    if (pick) return cl(pick[1]);
+    const range = line.match(/\$\s?([\d.]+)\s*[–-]\s*\$?\s?([\d.]+)/);
+    if (range) return `${range[1]}–${range[2]}`;
+    const any = line.match(new RegExp(`\\$\\s?${NUM}`));
+    return any ? cl(any[1]) : null;
+  };
+  const entry = first(new RegExp(`\\*\\*Entry Price\\*\\*\\s*:\\s*\\$?${NUM}`, "i"))
+    || priceIn(lineOf("Entry"), "specifically|limit(?: order)?(?: at| near)?|entry (?:at|near)|buy (?:at|near)|around|near")
+    || first(new RegExp(`(?:enter|entry|buy)\\s+(?:at|near|around)\\s*\\$\\s?${NUM}`, "i"));
+  const stop = first(new RegExp(`\\*\\*Stop[- ]?Loss\\*\\*\\s*:\\s*\\$?${NUM}`, "i"),
+    new RegExp(`stop(?:[- ]loss)?\\s*(?:at|of|is|:|=)\\s*\\$\\s?${NUM}`, "i"),
+    new RegExp(`stop[^$\\n]{0,40}?\\$\\s?${NUM}`, "i"));
+  let tp = first(new RegExp(`\\*\\*(?:Price Target|Take[- ]Profit|Target)\\*\\*\\s*:\\s*\\$?${NUM}`, "i"),
+    new RegExp(`(?:take[- ]profit|price target|profit target|target price)[^$\\n]{0,40}?\\$\\s?${NUM}`, "i"));
+  if (!tp) {
+    const zone = t.match(/\$\s?([\d.]+)\s*[–-]\s*\$?\s?([\d.]+)[^.\n]{0,40}(?:overhead supply|resistance|target)/i);
+    if (zone) tp = `${zone[1]}–${zone[2]}`;
+  }
+  return { entry, stop, tp };
+}
+
+function handle(e) {
+  const a = actors[e.agent];
+  const room = ROOM_OF[e.agent];
+  switch (e.type) {
+    case "run_started": {
+      reset();
+      const onDuty = new Set([...(e.analysts || []), "Memory Log", "Bull Researcher", "Bear Researcher", "Research Manager",
+        "Trader", "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst", "Portfolio Manager"]);
+      for (const [name, actor] of Object.entries(actors)) if (!onDuty.has(name)) actor.setStatus("off");
+      screens.intel.state.ticker = `${e.ticker} · ${e.trade_date}`; screens.intel.redraw();
+      screens.ops.state.ticker = e.ticker; screens.ops.redraw();
+      log("HQ", `Operation ${e.ticker} (${e.trade_date}) is go. Models ${e.models.quick} / ${e.models.deep}.`, "sys");
+      break;
+    }
+    case "agent_working":
+      if (!a) break;
+      a.setStatus("working");
+      a.goToPost(() => setMonitors(e.agent, "on"));
+      follow(room);
+      if (e.agent === "Bull Researcher") Object.assign(screens.war.state, { side: "bull", status: `ROUND ${++warRound} · BULL HAS THE FLOOR` });
+      if (e.agent === "Bear Researcher") Object.assign(screens.war.state, { side: "bear", status: `ROUND ${warRound || 1} · BEAR HAS THE FLOOR` });
+      if (e.agent === "Research Manager") Object.assign(screens.war.state, { side: null, status: "COLONEL RULING…" });
+      if (room === "WAR") screens.war.redraw();
+      if (room === "TAC") { screens.risk.state.active = AGENTS[e.agent].code; screens.risk.redraw(); }
+      if (e.agent === "Trader") { screens.ops.state.status = "PLOTTING OPERATION…"; screens.ops.redraw(); }
+      if (e.agent === "Portfolio Manager") { screens.hq.state.status = "DECIDING…"; screens.hq.redraw(); }
+      log(room, `${e.agent} on station.`);
+      break;
+    case "agent_thinking":
+      if (a && !a.bubbleEl.classList.contains("show")) a.say("…", "think", 2500);
+      break;
+    case "agent_tools":
+      setMonitors(e.agent, "busy");
+      break;
+    case "tool_call":
+      if (a) a.say(`📡 ${e.tool}`, "tool", 2600);
+      if (room === "INTEL") { screens.intel.state.lines.push(`» ${e.tool}`); screens.intel.redraw(); }
+      log(room, `${e.agent} » ${e.tool}`, "tool");
+      break;
+    case "message":
+      if (a) a.say(clip(clean(e.text), 150), "talk", 5000);
+      log(room, `${e.agent}: ${e.text}`, "msg");
+      break;
+    case "agent_done": {
+      if (!a) break;
+      a.setStatus("done");
+      setMonitors(e.agent, "done");
+      const said = snippet(e.outputs);
+      if (said) a.say(clip(said, 170), room === "WAR" || room === "TAC" ? "debate" : "talk", 6500);
+      if (room === "TAC") {
+        const code = AGENTS[e.agent].code;
+        const turns = screens.risk.state.turns;
+        turns[code] = (turns[code] || 0) + 1;
+        screens.risk.redraw();
+        screens.holoBars[["AGGR", "CONS", "NEUT"].indexOf(code)].scale.y = Math.min(1.4, 0.35 + turns[code] * 0.45);
       }
-      this.place();
+      if (e.agent === "Research Manager") { screens.war.state.status = "PLAN FILED → OPS"; screens.war.redraw(); }
+      if (HANDOFF[e.agent]) sendCourier(HANDOFF[e.agent]);
+      log(room, `${e.agent} reports in.${said ? " " + said.slice(0, 220) : ""}`, "done");
+      break;
     }
-    setStatus(status) {
-      this.g.classList.remove("idle", "working", "done", "error", "off");
-      this.g.classList.add(status);
-      this.tag.setAttribute("class", `tag ${status}`);
+    case "agent_error":
+      if (a) a.setStatus("error");
+      setAlarm(room, true);
+      log(room, `${e.agent}: ${e.error}`, "err");
+      break;
+    case "decision": {
+      follow("HQ");
+      const rating = String(e.rating || "").toUpperCase();
+      const lv = levels(e.text);
+      screens.hq.state.rating = rating; screens.hq.redraw();
+      screens.ops.state.levels = lv; screens.ops.redraw();
+      stampEl.textContent = rating;
+      stampEl.className = `stamp3d r-${rating.toLowerCase()}`;
+      requestAnimationFrame(() => stampEl.classList.add("down"));
+      if (actors["Portfolio Manager"]) actors["Portfolio Manager"].say(`ORDER: ${rating}`, "order", 9000);
+      log("HQ", `Decision: ${rating}.`, "decision");
+      onDecision({ rating, levels: lv, text: e.text });
+      break;
     }
-    say(lines, kind = "talk", ms = 4000) {
-      this.hush();
-      const b = el("g", {}, layers.overlay);
-      const inner = el("g", { class: `bubble ${kind}` }, b);
-      const width = Math.max(26, Math.max(...lines.map((l) => l.length)) * 4.75 + 12);
-      const height = lines.length * 10 + 7;
-      el("rect", { x: -width / 2, y: -height, width, height, rx: 4, class: "bubble-bg" }, inner);
-      el("path", { d: "M-4 0 L0 6 L4 0 Z", class: "bubble-bg" }, inner);
-      lines.forEach((line, i) => text(inner, 0, -height + 11 + i * 10, line, "bubble-text", { "text-anchor": "middle" }));
-      this.bubble = b;
-      this.place();
-      clearTimeout(this.hushTimer);
-      if (ms) this.hushTimer = setTimeout(() => this.hush(), ms);
-    }
-    hush() {
-      if (this.bubble) this.bubble.remove();
-      this.bubble = null;
-    }
-    goToPost(then) {
-      this.walkTo([...(this.spec.via || []), this.spec.spot], () => {
-        if (this.spec.seated) { this.g.classList.add("seated"); this.place(); }
-        if (then) then();
-      });
-    }
+    case "run_finished":
+      log("HQ", "Operation complete. Stand down.", "sys");
+      for (const actor of Object.values(actors)) if (actor.status !== "off") actor.setStatus("done");
+      break;
+    case "run_failed":
+      Object.keys(alarms).forEach((k) => setAlarm(k, true));
+      log("HQ", `Operation aborted: ${e.error}`, "err");
+      break;
+  }
+}
+
+// ---------------------------------------------------------------- render
+const DIR = new THREE.Vector3(26, 21, 31).normalize();
+let fly = null;           // camera flight in progress
+let autoCam = false;      // follow the active room
+let lastAuto = 0;
+
+function overviewPose() {
+  const target = new THREE.Vector3(14.2, 0.6, 11.2);
+  // Fit the base's width to the view: narrow screens pull the camera back.
+  const fov = THREE.MathUtils.degToRad(camera.fov);
+  const dist = Math.max(20 / (Math.tan(fov / 2) * camera.aspect), 13 / Math.tan(fov / 2)) * 0.9;
+  return { target, pos: target.clone().addScaledVector(DIR, dist) };
+}
+function roomPose(key) {
+  const r = ROOMS[key];
+  const target = new THREE.Vector3((r.x0 + r.x1) / 2, 0.9, (r.z0 + r.z1) / 2);
+  const fov = THREE.MathUtils.degToRad(camera.fov);
+  const span = Math.max(r.x1 - r.x0, r.z1 - r.z0) * 0.62 + 1.5;
+  const dist = Math.max(span / (Math.tan(fov / 2) * camera.aspect), (span * 0.7) / Math.tan(fov / 2));
+  return { target, pos: target.clone().addScaledVector(DIR, dist) };
+}
+function flyTo(view, instant = false) {
+  const to = view === "overview" ? overviewPose() : roomPose(view);
+  if (instant) { camera.position.copy(to.pos); controls.target.copy(to.target); controls.update(); fly = null; return; }
+  fly = { t: 0, fromPos: camera.position.clone(), fromTarget: controls.target.clone(), ...to };
+}
+function stepFly(dt) {
+  if (!fly) return;
+  fly.t = Math.min(1, fly.t + dt / 1.4);
+  const k = fly.t < 0.5 ? 4 * fly.t ** 3 : 1 - (-2 * fly.t + 2) ** 3 / 2;
+  camera.position.lerpVectors(fly.fromPos, fly.pos, k);
+  controls.target.lerpVectors(fly.fromTarget, fly.target, k);
+  if (fly.t >= 1) fly = null;
+}
+function follow(room) {
+  if (!autoCam || !room) return;
+  const now = performance.now();
+  if (now - lastAuto < 2500 && autoCam.room === room) return;
+  lastAuto = now;
+  autoCam = { room };
+  flyTo(room);
+}
+
+function mount(container, opts = {}) {
+  log = opts.log || log;
+  onDecision = opts.onDecision || onDecision;
+
+  const probe = document.createElement("canvas");
+  if (!(probe.getContext("webgl2") || probe.getContext("webgl"))) {
+    container.innerHTML = '<p class="nogl">This view needs WebGL, which this browser has turned off. The radio log still follows the run.</p>';
+    return;
   }
 
-  function wrap(str, width = 34, maxLines = 3) {
-    const words = String(str).replace(/[#*_`>|]/g, "").replace(/\s+/g, " ").trim().split(" ");
-    const lines = [];
-    let line = "";
-    for (const w of words) {
-      if ((line + " " + w).trim().length > width) {
-        lines.push(line.trim());
-        line = w;
-        if (lines.length === maxLines) break;
-      } else line += " " + w;
-    }
-    if (lines.length < maxLines && line.trim()) lines.push(line.trim());
-    if (lines.length === maxLines && words.join(" ").length > lines.join(" ").length + 2) {
-      lines[maxLines - 1] = lines[maxLines - 1].slice(0, width - 1) + "…";
-    }
-    return lines.length ? lines : ["…"];
-  }
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color("#04070c");
+  scene.fog = new THREE.Fog("#04070c", 60, 120);
+  camera = new THREE.PerspectiveCamera(32, 16 / 10, 0.5, 220);
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.2;
+  container.appendChild(renderer.domElement);
+  labels = new CSS2DRenderer();
+  labels.domElement.className = "labels3d";
+  container.appendChild(labels.domElement);
 
-  // Couriers carry a finished report along a route, then leave.
-  const couriers = new Set();
-  function sendCourier(routeKey) {
-    const route = ROUTES[routeKey];
-    if (!route) return;
-    const spec = { uniform: "#4b5b73", skin: ["#e0b48f", "#8d5a3b", "#c99a74"][couriers.size % 3], room: routeKey.split(">")[0] };
-    const g = soldier(spec, { courier: true });
-    g.classList.add("courier", "walking");
-    layers.scene.appendChild(g);
-    const c = { x: route[0][0], y: route[0][1], path: route.slice(1).map((p) => p.slice()), g };
-    c.sort = { x0: 0, x1: 0, y0: 0, y1: 0, g };
-    sortables.push(c.sort);
-    couriers.add(c);
-    placeCourier(c);
-  }
-  function placeCourier(c) {
-    const [sx, sy] = iso(c.x, c.y);
-    c.g.setAttribute("transform", `translate(${sx.toFixed(1)} ${sy.toFixed(1)})`);
-    Object.assign(c.sort, { x0: c.x - 0.3, x1: c.x + 0.3, y0: c.y - 0.3, y1: c.y + 0.3 });
-    needSort = true;
-  }
-  function stepCourier(c, dt) {
-    const [tx, ty] = c.path[0];
-    const dx = tx - c.x, dy = ty - c.y, dist = Math.hypot(dx, dy), move = WALK_SPEED * 1.15 * dt;
-    if (dist <= move) { [c.x, c.y] = [tx, ty]; c.path.shift(); } else { c.x += (dx / dist) * move; c.y += (dy / dist) * move; }
-    placeCourier(c);
-    if (!c.path.length) {
-      c.g.classList.add("leaving");
-      couriers.delete(c);
-      setTimeout(() => { c.g.remove(); sortables = sortables.filter((s) => s !== c.sort); }, 600);
-    }
-  }
+  mats();
+  soldierGeo();
+  // Light: a cold fill, a key from the front that throws the shadows, a blue rim.
+  add(new THREE.HemisphereLight("#cfe0ff", "#2a2420", 1.1));
+  const key = new THREE.DirectionalLight("#fff4e6", 2.4);
+  key.position.set(34, 30, 30);
+  key.target.position.set(15, 0, 11);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  Object.assign(key.shadow.camera, { left: -24, right: 24, top: 20, bottom: -20, near: 5, far: 90 });
+  key.shadow.bias = -0.0004;
+  key.shadow.normalBias = 0.03;
+  add(key); add(key.target);
+  const rim = new THREE.DirectionalLight("#4f7dff", 0.35);
+  rim.position.set(-10, 12, -8);
+  add(rim);
 
-  // Painter's order for an isometric scene: A is drawn before B when A lies
-  // wholly behind B on either floor axis.
-  function behind(a, b) {
-    if (a.x1 <= b.x0 + 1e-6) return true;
-    if (b.x1 <= a.x0 + 1e-6) return false;
-    if (a.y1 <= b.y0 + 1e-6) return true;
-    if (b.y1 <= a.y0 + 1e-6) return false;
-    // Overlapping footprints: a table's top decoration goes after the table,
-    // and anything else by its front corner.
-    if (a.after !== b.after) return !!b.after;
-    return a.x1 + a.y1 < b.x1 + b.y1;
-  }
-  function sortScene() {
-    const list = sortables.filter((s) => s.g.isConnected);
-    const n = list.length, visited = new Array(n).fill(0), order = [];
-    const visit = (i) => {
-      if (visited[i]) return;
-      visited[i] = 1;
-      for (let j = 0; j < n; j++) if (j !== i && behind(list[j], list[i])) visit(j);
-      order.push(list[i]);
-    };
-    for (let i = 0; i < n; i++) visit(i);
-    for (const s of order) layers.scene.appendChild(s.g);
-    needSort = false;
-  }
+  buildShell();
+  buildFurniture();
+  buildScreens();
+  for (const [name, spec] of Object.entries(AGENTS)) actors[name] = new Actor(name, spec);
 
-  let last = performance.now();
-  function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    for (const a of Object.values(actors)) a.step(dt);
-    for (const c of [...couriers]) stepCourier(c, dt);
-    if (needSort) sortScene();
-    requestAnimationFrame(frame);
-  }
+  controls = new OrbitControls(camera, labels.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.minDistance = 10;
+  controls.maxDistance = 120;
+  controls.maxPolarAngle = Math.PI * 0.46;
+  controls.minPolarAngle = Math.PI * 0.1;
+  controls.minAzimuthAngle = -0.2;
+  controls.maxAzimuthAngle = Math.PI / 2 + 0.2;
+  controls.screenSpacePanning = true;
+  controls.addEventListener("start", () => { fly = null; });
 
-  // ------------------------------------------------------------ run → scene
-  const ROOM_OF = Object.fromEntries(Object.entries(AGENTS).map(([n, s]) => [n, s.room]));
-  let log = () => {}, onDecision = () => {};
-  let riskTurns = { AGGR: 0, CONS: 0, NEUT: 0 }, warRound = 0;
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.5, 0.82));
+  composer.addPass(new OutputPass());
 
-  function reset() {
-    for (const a of Object.values(actors)) {
-      a.hush();
-      a.path = [];
-      a.g.classList.remove("seated", "walking");
-      [a.x, a.y] = a.spec.home;
-      a.setStatus("idle");
-      a.place();
-    }
-    for (const c of couriers) c.g.remove();
-    couriers.clear();
-    sortables = sortables.filter((s) => s.g.isConnected);
-    monitors.forEach((m) => m.setAttribute("class", "monitor"));
-    Object.values(beacons).forEach((b) => b.classList.remove("on"));
-    screens.intelTicker.textContent = "";
-    screens.intelLines.forEach((t) => (t.textContent = ""));
-    screens.warStatus.textContent = "STANDBY";
-    screens.bull.classList.remove("lit"); screens.bear.classList.remove("lit");
-    screens.opsTitle.textContent = "OPERATION —";
-    screens.opsLevels.forEach((t) => (t.textContent = ""));
-    screens.opsLines.innerHTML = "";
-    screens.rating.textContent = "AWAITING ORDERS";
-    screens.rating.setAttribute("class", "scr-rating");
-    screens.risk.forEach((r) => { r.setAttribute("height", 0); r.setAttribute("y", screens.riskBase); });
-    stamp.classList.remove("down");
-    riskTurns = { AGGR: 0, CONS: 0, NEUT: 0 };
-    warRound = 0;
-  }
+  let framed = false;
+  const resize = () => {
+    const w = container.clientWidth, h = container.clientHeight;
+    if (!w || !h) return;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+    composer.setSize(w, h);
+    labels.setSize(w, h);
+    if (!framed) { flyTo("overview", true); framed = true; }
+  };
+  new ResizeObserver(resize).observe(container);
+  resize();
 
-  function monitorOf(agent, cls) {
-    const i = AGENTS[agent] && AGENTS[agent].desk;
-    if (i !== undefined && monitors[i]) monitors[i].setAttribute("class", `monitor ${cls}`);
-  }
-
-  function snippet(outputs) {
-    const v = outputs && Object.values(outputs).find((s) => typeof s === "string" && s.trim());
-    return v ? v.replace(/^#+.*$/gm, "").replace(/\*\*[^*]+\*\*:?/g, "").trim() : "";
-  }
-
-  // Entry / stop / take-profit read from the decision. Labelled fields win
-  // ("**Entry Price**: 189.5"), then the labelled line's stated price, then prose.
-  function levels(textIn) {
-    const t = String(textIn || "");
-    const NUM = "([\\d,]+(?:\\.\\d+)?)";
-    const clean = (v) => (v ? v.replace(/,/g, "") : null);
-    const first = (...res) => { for (const re of res) { const m = t.match(re); if (m) return clean(m[1]); } return null; };
-    const lineOf = (label) => { const m = t.match(new RegExp(`\\*\\*${label}\\*\\*\\s*:?([^\\n]*)`, "i")); return m ? m[1] : ""; };
-    const priceIn = (line, preferred) => {
-      if (!line) return null;
-      const pick = line.match(new RegExp(`(?:${preferred})\\s*\\$?\\s?${NUM}`, "i"));
-      if (pick) return clean(pick[1]);
-      const range = line.match(/\$\s?([\d.]+)\s*[–-]\s*\$?\s?([\d.]+)/);
-      if (range) return `${range[1]}–${range[2]}`;
-      const any = line.match(new RegExp(`\\$\\s?${NUM}`));
-      return any ? clean(any[1]) : null;
-    };
-    const entry = first(new RegExp(`\\*\\*Entry Price\\*\\*\\s*:\\s*\\$?${NUM}`, "i"))
-      || priceIn(lineOf("Entry"), "specifically|limit(?: order)?(?: at| near)?|entry (?:at|near)|buy (?:at|near)|around|near")
-      || first(new RegExp(`(?:enter|entry|buy)\\s+(?:at|near|around)\\s*\\$\\s?${NUM}`, "i"));
-    const stop = first(new RegExp(`\\*\\*Stop[- ]?Loss\\*\\*\\s*:\\s*\\$?${NUM}`, "i"),
-      new RegExp(`stop(?:[- ]loss)?\\s*(?:at|of|is|:|=)\\s*\\$\\s?${NUM}`, "i"),
-      new RegExp(`stop[^$\\n]{0,40}?\\$\\s?${NUM}`, "i"));
-    let tp = first(new RegExp(`\\*\\*(?:Price Target|Take[- ]Profit|Target)\\*\\*\\s*:\\s*\\$?${NUM}`, "i"),
-      new RegExp(`(?:take[- ]profit|price target|profit target|target price)[^$\\n]{0,40}?\\$\\s?${NUM}`, "i"));
-    if (!tp) {
-      const zone = t.match(/\$\s?([\d.]+)\s*[–-]\s*\$?\s?([\d.]+)[^.\n]{0,40}(?:overhead supply|resistance|target)/i);
-      if (zone) tp = `${zone[1]}–${zone[2]}`;
-    }
-    return { entry, stop, tp };
-  }
-
-  function drawOpsLevels(lv) {
-    const [w, h] = screens.opsSize;
-    screens.opsLines.innerHTML = "";
-    const vals = [["TP", lv.tp, "tp"], ["ENTRY", lv.entry, "entry"], ["STOP", lv.stop, "stop"]].filter((v) => v[1]);
-    vals.forEach(([label, v, cls], i) => {
-      const y = 24 + i * 11;
-      el("line", { x1: w * 0.52, x2: w - 8, y1: y, y2: y, class: `lvl ${cls}` }, screens.opsLines);
-      text(screens.opsLines, w - 8, y - 2, `${label} ${v}`, `scr-small lvl-text ${cls}`, { "text-anchor": "end" });
-    });
-  }
-
-  function handle(e) {
-    const a = actors[e.agent];
-    const room = ROOM_OF[e.agent];
-    switch (e.type) {
-      case "run_started": {
-        reset();
-        const onDuty = new Set([...(e.analysts || []), "Memory Log", "Bull Researcher", "Bear Researcher",
-          "Research Manager", "Trader", "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst", "Portfolio Manager"]);
-        for (const [name, actor] of Object.entries(actors)) if (!onDuty.has(name)) actor.setStatus("off");
-        screens.intelTicker.textContent = `${e.ticker} · ${e.trade_date}`;
-        screens.opsTitle.textContent = `OPERATION ${e.ticker}`;
-        log("HQ", `Operation ${e.ticker} (${e.trade_date}) is go. Models ${e.models.quick} / ${e.models.deep}.`, "sys");
-        break;
+  reset();
+  clock = new THREE.Clock();
+  const loop = () => {
+    const dt = Math.min(0.05, clock.getDelta());
+    const t = clock.elapsedTime;
+    if (!document.hidden) {
+      for (const a of Object.values(actors)) a.step(t, dt);
+      for (const c of [...couriers]) stepCourier(c, t, dt);
+      for (const fn of animated) fn(t, dt);
+      for (const al of Object.values(alarms)) {
+        al.dome.material.emissiveIntensity = al.on ? 2.5 + Math.sin(t * 12) * 1.5 : 0;
+        al.spin.intensity = al.on ? 40 : 0;
+        if (al.on) al.target.position.set(Math.cos(t * 5), -0.6, Math.sin(t * 5));
       }
-      case "agent_working":
-        if (!a) break;
-        a.setStatus("working");
-        a.goToPost(() => monitorOf(e.agent, "on"));
-        if (e.agent === "Research Manager") screens.warStatus.textContent = "COLONEL RULING…";
-        if (e.agent === "Bull Researcher") { screens.bull.classList.add("lit"); screens.bear.classList.remove("lit"); screens.warStatus.textContent = `ROUND ${++warRound} · BULL`; }
-        if (e.agent === "Bear Researcher") { screens.bear.classList.add("lit"); screens.bull.classList.remove("lit"); screens.warStatus.textContent = `ROUND ${warRound || 1} · BEAR`; }
-        if (e.agent === "Portfolio Manager") screens.rating.textContent = "DECIDING…";
-        log(room, `${e.agent} on station.`);
-        break;
-      case "agent_thinking":
-        if (a && !a.bubble) a.say(["…"], "think", 2500);
-        break;
-      case "agent_tools":
-        monitorOf(e.agent, "on busy");
-        break;
-      case "tool_call":
-        if (a) a.say([`📡 ${e.tool}`], "tool", 2600);
-        if (room === "INTEL") {
-          const lines = screens.intelLines;
-          for (let i = 0; i < lines.length - 1; i++) lines[i].textContent = lines[i + 1].textContent;
-          lines[lines.length - 1].textContent = `» ${e.tool}`;
-        }
-        log(room, `${e.agent} » ${e.tool}`, "tool");
-        break;
-      case "message":
-        if (a) a.say(wrap(e.text, 36, 3), "talk", 4500);
-        log(room, `${e.agent}: ${e.text}`, "msg");
-        break;
-      case "agent_done": {
-        if (!a) break;
-        a.setStatus("done");
-        monitorOf(e.agent, "done");
-        const said = snippet(e.outputs);
-        if (said) a.say(wrap(said, 36, 3), room === "WAR" || room === "TAC" ? "debate" : "talk", 6000);
-        if (room === "TAC") {
-          const code = AGENTS[e.agent].code;
-          riskTurns[code] += 1;
-          const i = ["AGGR", "CONS", "NEUT"].indexOf(code);
-          const hgt = Math.min(30, 10 + riskTurns[code] * 10);
-          screens.risk[i].setAttribute("height", hgt);
-          screens.risk[i].setAttribute("y", screens.riskBase - hgt + 8);
-        }
-        if (e.agent === "Research Manager") screens.warStatus.textContent = "PLAN FILED → OPS";
-        if (HANDOFF[e.agent]) sendCourier(HANDOFF[e.agent]);
-        log(room, `${e.agent} reports in.${said ? " " + said.slice(0, 220) : ""}`, "done");
-        break;
-      }
-      case "agent_error":
-        if (a) a.setStatus("error");
-        if (beacons[room]) beacons[room].classList.add("on");
-        log(room, `${e.agent}: ${e.error}`, "err");
-        break;
-      case "decision": {
-        const rating = String(e.rating || "").toUpperCase();
-        const lv = levels(e.text);
-        screens.rating.textContent = rating;
-        screens.rating.setAttribute("class", `scr-rating r-${rating.toLowerCase()}`);
-        stamp.label.textContent = rating;
-        stamp.setAttribute("class", `stamp r-${rating.toLowerCase()}`);
-        requestAnimationFrame(() => stamp.classList.add("down"));
-        screens.opsLevels[0].textContent = lv.entry ? `ENTRY ${lv.entry}` : "ENTRY —";
-        screens.opsLevels[1].textContent = lv.stop ? `STOP  ${lv.stop}` : "STOP  —";
-        screens.opsLevels[2].textContent = lv.tp ? `TP    ${lv.tp}` : "TP    —";
-        drawOpsLevels(lv);
-        const gen = actors["Portfolio Manager"];
-        if (gen) gen.say([`ORDER: ${rating}`], "order", 8000);
-        log("HQ", `Decision: ${rating}.`, "decision");
-        onDecision({ rating, levels: lv, text: e.text });
-        break;
-      }
-      case "run_finished":
-        log("HQ", "Operation complete. Stand down.", "sys");
-        for (const actor of Object.values(actors)) if (!actor.g.classList.contains("off")) actor.setStatus("done");
-        break;
-      case "run_failed":
-        Object.values(beacons).forEach((b) => b.classList.add("on"));
-        log("HQ", `Operation aborted: ${e.error}`, "err");
-        break;
+      for (const list of Object.values(monitors)) for (const m of list) if (m.userData.mode === "busy") m.material.color.set(Math.sin(t * 20) > 0 ? "#58c9ff" : "#2a8fd6");
+      stepFly(dt);
+      controls.update();
+      composer.render();
+      labels.render(scene, camera);
     }
-  }
+    requestAnimationFrame(loop);
+  };
+  loop();
+}
 
-  function mount(container, opts = {}) {
-    log = opts.log || log;
-    onDecision = opts.onDecision || onDecision;
-    svg = el("svg", { viewBox: `0 0 ${VIEW_W} ${VIEW_H}`, class: "bunker", role: "img", "aria-label": "Command bunker: each room is a team, each soldier an agent" });
-    const defs = el("defs", {}, svg);
-    const grad = el("radialGradient", { id: "pool" }, defs);
-    el("stop", { offset: "0%", "stop-color": "#6fc6ff", "stop-opacity": "0.22" }, grad);
-    el("stop", { offset: "100%", "stop-color": "#6fc6ff", "stop-opacity": "0" }, grad);
-    layers = Object.fromEntries(["base", "walls", "floor", "scene", "overlay"].map((k) => [k, el("g", { class: `layer-${k}` }, svg)]));
-    container.appendChild(svg);
-    buildBase();
-    buildFurniture();
-    buildScreens();
-    for (const [name, spec] of Object.entries(AGENTS)) actors[name] = new Actor(name, spec);
-    reset();
-    requestAnimationFrame(frame);
-  }
-
-  window.Bunker = { mount, handle, reset, levels, AGENTS, ROOMS, ROOM_OF };
-})();
+export const Bunker = {
+  mount, handle, reset, levels, AGENTS, ROOMS, ROOM_OF,
+  view: (key) => flyTo(key),
+  resetView: () => flyTo("overview"),
+  setAutoCam: (on) => { autoCam = on ? { room: null } : false; if (!on) flyTo("overview"); },
+};
+window.Bunker = Bunker;
