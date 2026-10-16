@@ -37,7 +37,7 @@ def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkey
     model = ScriptedModel(structured=True)
     monkeypatch.setattr(trading_graph, "create_tier_client", lambda config, tier, **k: _Client(model))
 
-    manager = server_runs.RunManager()
+    manager = server_runs.RunManager(tmp_path / "runs")
     run = server_runs.Run(id="t", ticker="NVDA", trade_date=TRADE_DATE,
                           analysts=list(server_runs.ANALYST_KEYS))
     manager._execute(run, "stock")
@@ -56,3 +56,8 @@ def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkey
     assert {e["agent"] for e in run.events if e["type"] == "tool_call"} >= {"Market Analyst"}
     assert (tmp_path / "results").exists() and run.report_dir
     assert (Path(run.report_dir) / "complete_report.html").exists()
+
+    # A finished run outlives the process: the next one loads it, events and all.
+    reloaded = server_runs.RunManager(tmp_path / "runs").runs["t"]
+    assert reloaded.status == "done" and reloaded.rating == "Overweight"
+    assert reloaded.events == run.events

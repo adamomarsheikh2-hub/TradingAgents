@@ -5,6 +5,7 @@ finished, which tool it called, what it said, and the final decision. A client
 reads the list from any index, so a page that reconnects replays what it missed.
 """
 
+import json
 import logging
 import os
 import threading
@@ -12,6 +13,7 @@ import time
 import traceback
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from langchain_core.messages import AIMessage
 
@@ -45,6 +47,12 @@ class Run:
     def emit(self, type_: str, **data) -> None:
         with self.cond:
             self.events.append({"seq": len(self.events), "t": time.time(), "type": type_, **data})
+            self.cond.notify_all()
+
+    def finish(self, status: str) -> None:
+        """End the run after its last event, so a reader that sees the end has every event."""
+        with self.cond:
+            self.status = status
             self.cond.notify_all()
 
     def wait_for(self, index: int, timeout: float) -> list[dict]:
@@ -98,11 +106,34 @@ def _text(message) -> str:
 
 
 class RunManager:
-    """Holds every run since the process started; runs one at a time."""
+    """Holds every run, finished ones kept on disk across restarts; runs one at a time."""
 
-    def __init__(self):
+    def __init__(self, store_dir: str | Path | None = None):
         self.runs: dict[str, Run] = {}
         self._lock = threading.Lock()
+        self.store = Path(store_dir or Path(DEFAULT_CONFIG["results_dir"]) / "runs")
+        self._load()
+
+    def _load(self) -> None:
+        """Finished runs saved by earlier processes; a run cut off by a restart has no file."""
+        for path in sorted(self.store.glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                run = Run(**{k: data[k] for k in (
+                    "id", "ticker", "trade_date", "analysts", "status", "events",
+                    "rating", "report_dir", "error", "created")})
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                logger.warning("skipping unreadable run file %s: %s", path, exc)
+                continue
+            self.runs[run.id] = run
+
+    def _save(self, run: Run) -> None:
+        try:
+            self.store.mkdir(parents=True, exist_ok=True)
+            data = {**run.summary(), "events": run.events, "report_dir": run.report_dir}
+            (self.store / f"{run.id}.json").write_text(json.dumps(data, default=str), encoding="utf-8")
+        except OSError as exc:   # a full or read-only disk must not fail the run
+            logger.warning("could not save run %s: %s", run.id, exc)
 
     def active(self) -> Run | None:
         return next((r for r in self.runs.values() if r.status in ("queued", "running")), None)
@@ -146,13 +177,14 @@ class RunManager:
             run.rating = run_rating(final_state)
             run.emit("decision", rating=run.rating,
                      text=final_state.get("final_trade_decision", ""))
-            run.status = "done"
             run.emit("run_finished", rating=run.rating)
+            run.finish("done")
         except Exception as exc:   # surface every failure to the page, keep the server up
             logger.exception("run %s failed", run.id)
             run.error = f"{type(exc).__name__}: {exc}"
-            run.status = "error"
             run.emit("run_failed", error=run.error, trace=traceback.format_exc()[-2000:])
+            run.finish("error")
+        self._save(run)
 
     def _stream(self, run: Run, graph: TradingAgentsGraph, state: dict, limits: dict) -> dict:
         """Run the graph, turning LangGraph task events into agent events."""
