@@ -1,0 +1,200 @@
+"""One analysis at a time, run on a worker thread, its progress kept as a list of events.
+
+Each event is a small dict a browser can animate from: which agent started or
+finished, which tool it called, what it said, and the final decision. A client
+reads the list from any index, so a page that reconnects replays what it missed.
+"""
+
+import logging
+import threading
+import time
+import traceback
+import uuid
+from dataclasses import dataclass, field
+
+from langchain_core.messages import AIMessage
+
+from cli.prompts import detect_asset_type
+from tradingagents.agents.rating import run_rating
+from tradingagents.dataflows.config import run_config
+from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.graph.analyst_execution import ANALYST_NODE_SPECS
+from tradingagents.graph.trading_graph import TradingAgentsGraph, _validate_trade_date
+
+logger = logging.getLogger(__name__)
+
+ANALYST_KEYS = ("market", "social", "news", "fundamentals")
+SNIPPET = 600   # characters of an agent's message sent to the page
+
+
+@dataclass
+class Run:
+    id: str
+    ticker: str
+    trade_date: str
+    analysts: list[str]
+    status: str = "queued"          # queued | running | done | error
+    events: list[dict] = field(default_factory=list)
+    rating: str | None = None
+    report_dir: str | None = None
+    error: str | None = None
+    created: float = field(default_factory=time.time)
+    cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
+
+    def emit(self, type_: str, **data) -> None:
+        with self.cond:
+            self.events.append({"seq": len(self.events), "t": time.time(), "type": type_, **data})
+            self.cond.notify_all()
+
+    def wait_for(self, index: int, timeout: float) -> list[dict]:
+        """Events from ``index`` on, waiting up to ``timeout`` for one to arrive."""
+        with self.cond:
+            if len(self.events) <= index and self.status not in ("done", "error"):
+                self.cond.wait(timeout)
+            return self.events[index:]
+
+    def summary(self) -> dict:
+        return {
+            "id": self.id, "ticker": self.ticker, "trade_date": self.trade_date,
+            "analysts": self.analysts, "status": self.status, "rating": self.rating,
+            "error": self.error, "created": self.created,
+            "has_report": self.report_dir is not None,
+        }
+
+
+def _asset_type(ticker: str) -> str:
+    return detect_asset_type(ticker).value
+
+
+def _agent_of(namespace: tuple) -> str:
+    """The top-level node a subgraph step belongs to: "Market Analyst:<id>" -> "Market Analyst"."""
+    return namespace[0].split(":", 1)[0] if namespace else ""
+
+
+def _text(message) -> str:
+    content = getattr(message, "content", "")
+    if isinstance(content, list):
+        content = " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return (content or "").strip()
+
+
+class RunManager:
+    """Holds every run since the process started; runs one at a time."""
+
+    def __init__(self):
+        self.runs: dict[str, Run] = {}
+        self._lock = threading.Lock()
+
+    def active(self) -> Run | None:
+        return next((r for r in self.runs.values() if r.status in ("queued", "running")), None)
+
+    def start(self, ticker: str, trade_date: str, analysts: list[str] | None) -> Run:
+        ticker = ticker.strip().upper()
+        if not ticker:
+            raise ValueError("ticker is required")
+        trade_date = _validate_trade_date(trade_date)
+        asset_type = _asset_type(ticker)
+        chosen = [a for a in ANALYST_KEYS if a in (analysts or ANALYST_KEYS)]
+        if asset_type == "crypto":   # no company financials for a coin
+            chosen = [a for a in chosen if a != "fundamentals"]
+        if not chosen:
+            raise ValueError("pick at least one analyst")
+
+        with self._lock:
+            if self.active() is not None:
+                raise RuntimeError("an analysis is already running")
+            run = Run(id=uuid.uuid4().hex[:12], ticker=ticker, trade_date=trade_date, analysts=chosen)
+            self.runs[run.id] = run
+        threading.Thread(target=self._execute, args=(run, asset_type), daemon=True).start()
+        return run
+
+    def _execute(self, run: Run, asset_type: str) -> None:
+        run.status = "running"
+        config = DEFAULT_CONFIG.copy()
+        agents = [ANALYST_NODE_SPECS[a].agent_node for a in run.analysts]
+        run.emit("run_started", ticker=run.ticker, trade_date=run.trade_date,
+                 asset_type=asset_type, analysts=agents,
+                 models={"quick": config.get("quick_think_llm"), "deep": config.get("deep_think_llm")})
+        try:
+            graph = TradingAgentsGraph(run.analysts, config=config)
+            with run_config(graph.config):
+                state = graph.create_run_state(run.ticker, run.trade_date, asset_type)
+                limits = graph.propagator.get_graph_args()["config"]
+                final_state = self._stream(run, graph, state, limits)
+            graph.record_decision(run.ticker, run.trade_date, final_state)
+            report_file = graph.save_reports(final_state, run.ticker)
+            run.report_dir = str(report_file.parent)
+            run.rating = run_rating(final_state)
+            run.emit("decision", rating=run.rating,
+                     text=final_state.get("final_trade_decision", ""))
+            run.status = "done"
+            run.emit("run_finished", rating=run.rating)
+        except Exception as exc:   # surface every failure to the page, keep the server up
+            logger.exception("run %s failed", run.id)
+            run.error = f"{type(exc).__name__}: {exc}"
+            run.status = "error"
+            run.emit("run_failed", error=run.error, trace=traceback.format_exc()[-2000:])
+
+    def _stream(self, run: Run, graph: TradingAgentsGraph, state: dict, limits: dict) -> dict:
+        """Run the graph, turning LangGraph task events into agent events."""
+        final_state: dict = {}
+        seen_messages: set = set()
+        stream = graph.graph.stream(state, stream_mode=["tasks", "values"],
+                                    subgraphs=True, config=limits)
+        for namespace, mode, chunk in stream:
+            if mode == "values":
+                if not namespace:
+                    final_state = chunk
+                continue
+            # mode == "tasks": a node starting (no "result" yet) or finishing.
+            finished = "result" in chunk
+            if not namespace:
+                agent = chunk["name"]
+                if agent.startswith("__"):
+                    continue
+                if finished:
+                    if chunk.get("error"):
+                        run.emit("agent_error", agent=agent, error=str(chunk["error"]))
+                    run.emit("agent_done", agent=agent, **self._outputs(chunk.get("result")))
+                else:
+                    run.emit("agent_working", agent=agent)
+                continue
+
+            # A step inside an analyst's own graph: its model turn or its tools.
+            agent, step = _agent_of(namespace), chunk["name"]
+            if not finished:
+                if step == "tools":
+                    run.emit("agent_tools", agent=agent)
+                elif step in ("agent", "wrap_up"):
+                    run.emit("agent_thinking", agent=agent)
+                continue
+            result = chunk.get("result") or {}
+            for message in result.get("messages", []) if isinstance(result, dict) else []:
+                key = getattr(message, "id", None) or id(message)
+                if key in seen_messages:
+                    continue
+                seen_messages.add(key)
+                if isinstance(message, AIMessage):
+                    for call in message.tool_calls or []:
+                        run.emit("tool_call", agent=agent, tool=call["name"],
+                                 args={k: str(v)[:80] for k, v in (call.get("args") or {}).items()})
+                    text = _text(message)
+                    if text:
+                        run.emit("message", agent=agent, text=text[:SNIPPET])
+        return final_state
+
+    @staticmethod
+    def _outputs(result) -> dict:
+        """What a finished top-level node wrote, trimmed for the page."""
+        if not isinstance(result, dict):
+            return {}
+        out = {}
+        for key, value in result.items():
+            if key == "messages" or not value:
+                continue
+            if isinstance(value, dict):   # a debate state: the turn this node just took
+                speaker = (value.get("latest_speaker") or "").lower()
+                value = value.get(f"current_{speaker}_response") or value.get("current_response") or ""
+            if isinstance(value, str) and value.strip():
+                out[key] = value.strip()[:SNIPPET]
+        return {"outputs": out} if out else {}

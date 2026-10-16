@@ -1,0 +1,27 @@
+# The web service (server/): the API and live page, for Railway or any host
+# that sets $PORT. The CLI image stays in Dockerfile.
+FROM python:3.13-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /build
+COPY . .
+RUN pip install --no-cache-dir ".[web]"
+
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    PORT=8000
+
+COPY --from=builder /opt/venv /opt/venv
+WORKDIR /app
+COPY --from=builder /build .
+
+# Runs as root so it can write to a mounted volume (Railway mounts them root-owned).
+CMD ["sh", "-c", "exec uvicorn server.app:app --host 0.0.0.0 --port ${PORT}"]

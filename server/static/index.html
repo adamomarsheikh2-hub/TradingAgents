@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TradingAgents</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --dim:#8a93a6;
+          --work:#f5b942; --done:#3ecf8e; --err:#ef5f5f; --accent:#6aa9ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, sans-serif; }
+  header { padding:16px; border-bottom:1px solid var(--line); display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  header h1 { font-size:18px; margin:0 12px 0 0; }
+  form { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  input, button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; }
+  button { background:var(--accent); color:#06101f; border:0; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .dim { color:var(--dim); }
+  main { display:grid; grid-template-columns: 1fr 380px; gap:16px; padding:16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .rooms { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px,1fr)); gap:12px; align-content:start; }
+  .room { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .room h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:0 0 8px; }
+  .agent { display:flex; align-items:center; gap:8px; padding:5px 0; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--line); flex:none; }
+  .agent.working .dot { background:var(--work); animation:pulse 1s infinite; }
+  .agent.done .dot { background:var(--done); }
+  .agent.error .dot { background:var(--err); }
+  .agent .act { margin-left:auto; font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:110px; }
+  @keyframes pulse { 50% { opacity:.35; } }
+  .log { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; height:calc(100vh - 120px); overflow:auto; font-size:12.5px; }
+  .ev { padding:6px 0; border-bottom:1px solid var(--line); }
+  .ev b { color:var(--accent); }
+  .decision { grid-column:1/-1; background:var(--panel); border:1px solid var(--done); border-radius:10px; padding:12px; display:none; white-space:pre-wrap; }
+  .error { color:var(--err); }
+</style>
+</head>
+<body>
+<header>
+  <h1>TradingAgents</h1>
+  <form id="f">
+    <input id="ticker" placeholder="Ticker e.g. NVDA" required size="12">
+    <input id="date" type="date" required>
+    <input id="pw" type="password" placeholder="Password" size="12" hidden>
+    <button id="go">Run analysis</button>
+  </form>
+  <span id="status" class="dim"></span>
+</header>
+<main>
+  <section class="rooms" id="rooms"></section>
+  <aside class="log" id="log"></aside>
+</main>
+
+<script>
+const ROOMS = [
+  ["Analyst room", ["Market Analyst", "Sentiment Analyst", "News Analyst", "Fundamentals Analyst", "Memory Log"]],
+  ["Research room", ["Bull Researcher", "Bear Researcher", "Research Manager"]],
+  ["Trading desk", ["Trader"]],
+  ["Risk room", ["Aggressive Analyst", "Conservative Analyst", "Neutral Analyst"]],
+  ["Manager's office", ["Portfolio Manager"]],
+];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+let source = null;
+
+function drawRooms() {
+  $("rooms").innerHTML = ROOMS.map(([name, agents]) =>
+    `<div class="room"><h2>${name}</h2>${agents.map((a) =>
+      `<div class="agent" data-agent="${a}"><span class="dot"></span>${a}<span class="act"></span></div>`).join("")}</div>`
+  ).join("") + `<div class="decision" id="decision"></div>`;
+}
+function agentEl(name) { return document.querySelector(`.agent[data-agent="${name}"]`); }
+function setAgent(name, cls, act) {
+  const el = agentEl(name); if (!el) return;
+  if (cls) el.className = "agent " + cls;
+  if (act !== undefined) el.querySelector(".act").textContent = act;
+}
+function log(html, cls = "") {
+  const d = document.createElement("div"); d.className = "ev " + cls; d.innerHTML = html;
+  $("log").prepend(d);
+}
+
+function handle(e) {
+  switch (e.type) {
+    case "run_started":
+      $("status").textContent = `Running ${e.ticker} @ ${e.trade_date} · ${e.models.quick} / ${e.models.deep}`;
+      log(`Started <b>${esc(e.ticker)}</b> for ${esc(e.trade_date)}`); break;
+    case "agent_working": setAgent(e.agent, "working", "working"); break;
+    case "agent_thinking": setAgent(e.agent, "working", "thinking"); break;
+    case "agent_tools": setAgent(e.agent, "working", "using tools"); break;
+    case "tool_call": setAgent(e.agent, null, e.tool); log(`<b>${esc(e.agent)}</b> → ${esc(e.tool)}`, "dim"); break;
+    case "message": log(`<b>${esc(e.agent)}</b>: ${esc(e.text)}`); break;
+    case "agent_done":
+      setAgent(e.agent, "done", "done");
+      for (const [k, v] of Object.entries(e.outputs || {})) log(`<b>${esc(e.agent)}</b> · ${esc(k)}<br>${esc(v)}`);
+      break;
+    case "agent_error": setAgent(e.agent, "error", "error"); log(`<b>${esc(e.agent)}</b>: ${esc(e.error)}`, "error"); break;
+    case "decision":
+      $("decision").style.display = "block";
+      $("decision").textContent = `Decision: ${e.rating}\n\n${e.text}`; break;
+    case "run_finished":
+      $("status").innerHTML = `Done · rating <b>${esc(e.rating)}</b> · <a href="/api/runs/${current}/report" target="_blank" style="color:var(--accent)">full report</a>`;
+      $("go").disabled = false; break;
+    case "run_failed":
+      $("status").innerHTML = `<span class="error">Failed: ${esc(e.error)}</span>`;
+      log(esc(e.error), "error"); $("go").disabled = false; break;
+  }
+}
+
+let current = null;
+function follow(runId) {
+  current = runId; drawRooms(); $("log").innerHTML = "";
+  if (source) source.close();
+  source = new EventSource(`/api/runs/${runId}/events`);
+  // A dropped connection resumes from the last event id the server sent.
+  source.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    handle(e);
+    if (e.type === "run_finished" || e.type === "run_failed") source.close();
+  };
+}
+
+$("f").onsubmit = async (ev) => {
+  ev.preventDefault();
+  $("go").disabled = true;
+  const res = await fetch("/api/runs", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-App-Password": $("pw").value},
+    body: JSON.stringify({ticker: $("ticker").value, trade_date: $("date").value}),
+  });
+  const body = await res.json();
+  if (!res.ok) { $("status").innerHTML = `<span class="error">${esc(body.detail)}</span>`; $("go").disabled = false; return; }
+  follow(body.id);
+};
+
+(async () => {
+  drawRooms();
+  const cfg = await (await fetch("/api/config")).json();
+  $("date").value = cfg.today; $("date").max = cfg.today;
+  $("pw").hidden = !cfg.password_required;
+  $("status").textContent = `${cfg.provider} · ${cfg.quick_model} / ${cfg.deep_model}`;
+  const runs = await (await fetch("/api/runs")).json();
+  const live = runs.find((r) => r.status === "running" || r.status === "queued") || runs[0];
+  if (live) { if (live.status === "running") $("go").disabled = true; follow(live.id); }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+"""The web service's run events, from a whole scripted run with no network."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from server import runs as server_runs  # noqa: E402
+from tests.test_graph_end_to_end import TRADE_DATE, ScriptedModel, _Client, offline  # noqa: E402,F401
+from tradingagents.default_config import DEFAULT_CONFIG  # noqa: E402
+from tradingagents.graph import trading_graph  # noqa: E402
+
+
+@pytest.mark.unit
+def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkeypatch, offline):  # noqa: F811
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg.update(results_dir=str(tmp_path / "results"), data_cache_dir=str(tmp_path / "cache"),
+               memory_log_path=str(tmp_path / "log.md"))
+    monkeypatch.setattr(server_runs, "DEFAULT_CONFIG", cfg)
+    model = ScriptedModel(structured=True)
+    monkeypatch.setattr(trading_graph, "create_tier_client", lambda config, tier, **k: _Client(model))
+
+    manager = server_runs.RunManager()
+    run = server_runs.Run(id="t", ticker="NVDA", trade_date=TRADE_DATE,
+                          analysts=list(server_runs.ANALYST_KEYS))
+    manager._execute(run, "stock")
+
+    assert run.status == "done", run.error
+    assert run.rating == "Overweight"
+    types = [e["type"] for e in run.events]
+    assert types[0] == "run_started" and types[-1] == "run_finished"
+    done = {e["agent"] for e in run.events if e["type"] == "agent_done"}
+    assert {"Market Analyst", "Sentiment Analyst", "News Analyst", "Fundamentals Analyst",
+            "Bull Researcher", "Bear Researcher", "Research Manager", "Trader",
+            "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst",
+            "Portfolio Manager"} <= done
+    working = {e["agent"] for e in run.events if e["type"] == "agent_working"}
+    assert done - {"Memory Log"} <= working
+    assert {e["agent"] for e in run.events if e["type"] == "tool_call"} >= {"Market Analyst"}
+    assert (tmp_path / "results").exists() and run.report_dir
+    assert (Path(run.report_dir) / "complete_report.html").exists()
