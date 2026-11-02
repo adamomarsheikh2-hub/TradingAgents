@@ -18,6 +18,7 @@ from pathlib import Path
 from langchain_core.messages import AIMessage
 
 from cli.prompts import detect_asset_type
+from cli.stats_handler import StatsCallbackHandler
 from tradingagents.agents.rating import run_rating
 from tradingagents.dataflows.config import run_config
 from tradingagents.default_config import DEFAULT_CONFIG
@@ -42,6 +43,8 @@ class Run:
     report_dir: str | None = None
     error: str | None = None
     created: float = field(default_factory=time.time)
+    finished: float | None = None
+    stats: dict = field(default_factory=dict)   # llm_calls, tool_calls, tokens_in, tokens_out
     cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
 
     def emit(self, type_: str, **data) -> None:
@@ -66,8 +69,8 @@ class Run:
         return {
             "id": self.id, "ticker": self.ticker, "trade_date": self.trade_date,
             "analysts": self.analysts, "status": self.status, "rating": self.rating,
-            "error": self.error, "created": self.created,
-            "has_report": self.report_dir is not None,
+            "error": self.error, "created": self.created, "finished": self.finished,
+            "stats": self.stats, "has_report": self.report_dir is not None,
         }
 
 
@@ -121,7 +124,8 @@ class RunManager:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 run = Run(**{k: data[k] for k in (
                     "id", "ticker", "trade_date", "analysts", "status", "events",
-                    "rating", "report_dir", "error", "created")})
+                    "rating", "report_dir", "error", "created")},
+                    finished=data.get("finished"), stats=data.get("stats") or {})
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 logger.warning("skipping unreadable run file %s: %s", path, exc)
                 continue
@@ -165,11 +169,13 @@ class RunManager:
         run.emit("run_started", ticker=run.ticker, trade_date=run.trade_date,
                  asset_type=asset_type, analysts=agents,
                  models={"quick": config.get("quick_think_llm"), "deep": config.get("deep_think_llm")})
+        counter = StatsCallbackHandler()
+        run.counter = counter
         try:
-            graph = TradingAgentsGraph(run.analysts, config=config)
+            graph = TradingAgentsGraph(run.analysts, config=config, callbacks=[counter])
             with run_config(graph.config):
                 state = graph.create_run_state(run.ticker, run.trade_date, asset_type)
-                limits = graph.propagator.get_graph_args()["config"]
+                limits = graph.propagator.get_graph_args(callbacks=[counter])["config"]
                 final_state = self._stream(run, graph, state, limits)
             graph.record_decision(run.ticker, run.trade_date, final_state)
             report_file = graph.save_reports(final_state, run.ticker)
@@ -177,11 +183,15 @@ class RunManager:
             run.rating = run_rating(final_state)
             run.emit("decision", rating=run.rating,
                      text=final_state.get("final_trade_decision", ""))
-            run.emit("run_finished", rating=run.rating)
+            run.stats = counter.get_stats()
+            run.finished = time.time()
+            run.emit("run_finished", rating=run.rating, stats=run.stats)
             run.finish("done")
         except Exception as exc:   # surface every failure to the page, keep the server up
             logger.exception("run %s failed", run.id)
             run.error = f"{type(exc).__name__}: {exc}"
+            run.stats = counter.get_stats()
+            run.finished = time.time()
             run.emit("run_failed", error=run.error, trace=traceback.format_exc()[-2000:])
             run.finish("error")
         self._save(run)
@@ -207,6 +217,8 @@ class RunManager:
                     if chunk.get("error"):
                         run.emit("agent_error", agent=agent, error=str(chunk["error"]))
                     run.emit("agent_done", agent=agent, **self._outputs(chunk.get("result")))
+                    run.stats = run.counter.get_stats()
+                    run.emit("stats", **run.stats)
                 else:
                     run.emit("agent_working", agent=agent)
                 continue

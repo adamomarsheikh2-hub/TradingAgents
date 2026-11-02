@@ -28,6 +28,15 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="TradingAgents")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.middleware("http")
+async def revalidate_static(request, call_next):
+    """Browsers check the page's files on every load, so a deploy shows at once."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 manager = RunManager()
 
 
@@ -62,7 +71,17 @@ def health():
 
 @app.get("/api/config")
 def config():
+    from tradingagents import __version__
+
+    from .runs import _vendor_overrides
+
+    vendors = _vendor_overrides(DEFAULT_CONFIG.copy())
     return {
+        "version": __version__,
+        "data_vendors": vendors["data_vendors"],
+        "tool_vendors": vendors["tool_vendors"],
+        "max_debate_rounds": DEFAULT_CONFIG.get("max_debate_rounds"),
+        "max_risk_rounds": DEFAULT_CONFIG.get("max_risk_discuss_rounds"),
         "provider": DEFAULT_CONFIG.get("llm_provider"),
         "quick_model": DEFAULT_CONFIG.get("quick_think_llm"),
         "deep_model": DEFAULT_CONFIG.get("deep_think_llm"),
@@ -76,6 +95,17 @@ def config():
 def list_runs():
     runs = sorted(manager.runs.values(), key=lambda r: r.created, reverse=True)
     return [r.summary() for r in runs]
+
+
+@app.get("/api/decisions")
+def list_decisions():
+    """Every finished run's final decision, newest first."""
+    out = []
+    for run in sorted(manager.runs.values(), key=lambda r: r.created, reverse=True):
+        decision = next((e for e in reversed(run.events) if e["type"] == "decision"), None)
+        if decision:
+            out.append({**run.summary(), "decision": decision.get("text", ""), "decided": decision["t"]})
+    return out
 
 
 @app.post("/api/runs", status_code=201)
@@ -121,6 +151,26 @@ async def stream_events(run_id: str, since: int = 0,
 
     return StreamingResponse(feed(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/prices")
+def prices(ticker: str, days: int = 160):
+    """Daily bars up to today, for the charts: the run's date is marked client-side,
+    so what happened after a decision shows to the right of it."""
+    import math
+
+    from tradingagents.dataflows.config import run_config
+    from tradingagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
+
+    with run_config(DEFAULT_CONFIG.copy()):
+        try:
+            df = load_ohlcv(ticker.strip().upper(), date.today().isoformat())
+        except Exception as exc:   # no data, bad symbol, vendor down: the page shows an empty chart
+            raise HTTPException(404, f"no prices for {ticker}: {exc}") from exc
+    df = df.tail(max(20, min(days, 1000)))
+    num = lambda v: None if v is None or (isinstance(v, float) and math.isnan(v)) else round(float(v), 4)
+    return [{"d": str(r["Date"])[:10], "o": num(r["Open"]), "h": num(r["High"]), "l": num(r["Low"]),
+             "c": num(r["Close"]), "v": num(r.get("Volume"))} for _, r in df.iterrows()]
 
 
 @app.get("/api/diag/news")

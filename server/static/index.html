@@ -3,86 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TradingAgents Command</title>
+<title>TradingAgents Desk</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/bunker.css">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
-<header class="console">
-  <div class="brand">
-    <span class="brand-mark">◆</span>
-    <div>
-      <div class="brand-name">TRADINGAGENTS COMMAND</div>
-      <div class="brand-sub" id="models">SUBLEVEL 3 · LINK ESTABLISHING…</div>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="#/overview">
+      <span class="brand-mark">◆</span>
+      <span><b>TRADINGAGENTS</b><em>// desk</em></span>
+    </a>
+    <nav class="nav">
+      <div class="nav-group">Brain</div>
+      <a href="#/overview"><span class="ni">▦</span>Overview</a>
+      <a href="#/graph"><span class="ni">⁘</span>Graph</a>
+      <a href="#/agents"><span class="ni">◎</span>Agent room</a>
+      <div class="nav-group">Trading</div>
+      <a href="#/runs"><span class="ni">≡</span>Runs <span class="count" id="runs-count">0</span></a>
+      <a href="#/decisions"><span class="ni">◆</span>Decisions</a>
+      <div class="nav-group">System</div>
+      <a href="#/system"><span class="ni">⚙</span>System</a>
+    </nav>
+    <div class="side-foot">
+      <div class="muted small">Research output, not financial advice.</div>
     </div>
-  </div>
-  <form id="launch" class="controls" autocomplete="off">
-    <label class="field"><span>TARGET</span><input id="ticker" placeholder="NVDA" required maxlength="16"></label>
-    <label class="field"><span>DATE</span><input id="date" type="date" required></label>
-    <label class="field" id="pw-field" hidden><span>CODE</span><input id="pw" type="password" placeholder="password"></label>
-    <button id="go" class="btn primary" type="submit">LAUNCH</button>
-    <button id="replay" class="btn" type="button">▶ REPLAY LAST</button>
-  </form>
-</header>
-
-<div class="statusbar">
-  <span id="mode" class="chip">STANDBY</span>
-  <span id="status">No operation running.</span>
-  <span id="clock" class="clock"></span>
-</div>
-
-<main class="layout">
-  <section class="stage-wrap">
-    <div class="stage-shell">
-      <div id="stage" class="stage"></div>
-      <nav class="cams" aria-label="Camera">
-        <button class="cam active" data-view="overview">OVERVIEW</button>
-        <button class="cam" data-view="INTEL">INTEL</button>
-        <button class="cam" data-view="WAR">WAR ROOM</button>
-        <button class="cam" data-view="OPS">OPS</button>
-        <button class="cam" data-view="TAC">TACTICAL</button>
-        <button class="cam" data-view="HQ">HQ</button>
-        <button class="cam auto" id="autocam" aria-pressed="false">AUTO-CAM</button>
-      </nav>
-    </div>
-    <div class="legend">
-      <span><i class="dot working"></i>on task</span>
-      <span><i class="dot done"></i>reported</span>
-      <span><i class="dot error"></i>alarm</span>
-      <span class="hint">Drag to rotate · scroll to zoom · right-drag to pan</span>
-    </div>
-    <article id="order" class="order" hidden>
-      <header>
-        <div>
-          <div class="order-kicker">OPERATION ORDER</div>
-          <div class="order-title" id="order-title">—</div>
-        </div>
-        <div class="order-rating" id="order-rating">—</div>
-      </header>
-      <dl class="order-levels">
-        <div><dt>ENTRY</dt><dd id="lv-entry">—</dd></div>
-        <div><dt>STOP</dt><dd id="lv-stop">—</dd></div>
-        <div><dt>TAKE PROFIT</dt><dd id="lv-tp">—</dd></div>
-      </dl>
-      <p class="order-summary" id="order-summary"></p>
-      <a id="order-report" class="btn small" target="_blank" rel="noopener" hidden>Full report ↗</a>
-    </article>
-  </section>
-  <aside class="radio">
-    <div class="radio-head"><span class="rec"></span>RADIO LOG</div>
-    <ol id="log" class="radio-log"></ol>
   </aside>
-</main>
 
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
-} }
-</script>
-<script type="module" src="/static/bunker.js"></script>
-<script type="module" src="/static/app.js"></script>
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu" data-action="toggle-nav" aria-label="Menu">☰</button>
+      <h1 id="page-title">Overview</h1>
+      <div class="top-pills">
+        <span id="engine"></span>
+        <span class="pill dim"><span class="muted">models</span> <b class="mono" id="models">—</b></span>
+        <span class="pill dim hide-sm"><span class="muted">tokens</span> <b class="mono" id="tokens">0</b></span>
+        <span class="pill dim mono" id="clock"></span>
+      </div>
+      <button class="btn primary" data-action="open-launch">+ New run</button>
+    </header>
+    <div class="strip" id="strip"></div>
+    <main class="page" id="page"></main>
+  </div>
+</div>
+<div id="overlay"></div>
+<script type="module" src="/static/js/main.js"></script>
 </body>
 </html>

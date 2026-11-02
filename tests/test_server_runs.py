@@ -46,6 +46,8 @@ def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkey
     assert run.rating == "Overweight"
     types = [e["type"] for e in run.events]
     assert types[0] == "run_started" and types[-1] == "run_finished"
+    assert run.finished and set(run.stats) == {"llm_calls", "tool_calls", "tokens_in", "tokens_out"}
+    assert run.stats["tool_calls"] > 0 and "stats" in types
     done = {e["agent"] for e in run.events if e["type"] == "agent_done"}
     assert {"Market Analyst", "Sentiment Analyst", "News Analyst", "Fundamentals Analyst",
             "Bull Researcher", "Bear Researcher", "Research Manager", "Trader",
