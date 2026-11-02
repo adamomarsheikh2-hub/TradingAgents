@@ -168,7 +168,10 @@ def prices(ticker: str, days: int = 160):
         except Exception as exc:   # no data, bad symbol, vendor down: the page shows an empty chart
             raise HTTPException(404, f"no prices for {ticker}: {exc}") from exc
     df = df.tail(max(20, min(days, 1000)))
-    num = lambda v: None if v is None or (isinstance(v, float) and math.isnan(v)) else round(float(v), 4)
+
+    def num(v):
+        return None if v is None or (isinstance(v, float) and math.isnan(v)) else round(float(v), 4)
+
     return [{"d": str(r["Date"])[:10], "o": num(r["Open"]), "h": num(r["High"]), "l": num(r["Low"]),
              "c": num(r["Close"]), "v": num(r.get("Volume"))} for _, r in df.iterrows()]
 
