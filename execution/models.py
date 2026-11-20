@@ -1,0 +1,89 @@
+"""What the rules read (account, positions, decisions, market) and what they produce (actions)."""
+
+from dataclasses import asdict, dataclass, field
+
+
+@dataclass
+class Position:
+    ticker: str
+    qty: float
+    avg_price: float
+    stop: float                      # current protective stop
+    target: float | None
+    initial_stop: float              # the stop at entry: one R is avg_price - initial_stop
+    opened: str                      # YYYY-MM-DD
+    high: float = 0.0                # highest price since entry, for trailing
+    scaled_out: bool = False
+    last_analysis: str | None = None
+    last_analysis_price: float | None = None
+
+    @property
+    def risk_per_share(self) -> float:
+        return max(1e-9, self.avg_price - self.initial_stop)
+
+    def r_multiple(self, price: float) -> float:
+        return (price - self.avg_price) / self.risk_per_share
+
+
+@dataclass
+class Account:
+    equity: float
+    cash: float
+    buying_power: float
+    peak_equity: float
+    day_start_equity: float
+    positions: list[Position] = field(default_factory=list)
+    recent_r: list[float] = field(default_factory=list)   # closed trades' R multiples, newest last
+    halted: bool = False                                  # drawdown kill switch, reset by hand
+
+    @property
+    def gross_exposure(self) -> float:
+        return sum(abs(p.qty) * p.avg_price for p in self.positions)
+
+    def position(self, ticker: str) -> Position | None:
+        return next((p for p in self.positions if p.ticker == ticker), None)
+
+
+@dataclass(frozen=True)
+class Decision:
+    ticker: str
+    rating: str                      # BUY | OVERWEIGHT | HOLD | UNDERWEIGHT | SELL | REVIEW
+    text: str
+    trade_date: str                  # the date the analysis was for
+    run_id: str = ""
+
+
+@dataclass(frozen=True)
+class Market:
+    price: float
+    atr: float | None
+    date: str                        # today, YYYY-MM-DD
+    high: float | None = None        # today's high, for trailing
+    low: float | None = None
+
+
+@dataclass(frozen=True)
+class Check:
+    rule: str
+    ok: bool
+    detail: str
+
+
+# Action kinds, in the order a day's plan is carried out.
+EXIT, TRIM, MOVE_STOP, ENTER, HOLD, REANALYSE, SIT_OUT = "EXIT", "TRIM", "MOVE_STOP", "ENTER", "HOLD", "REANALYSE", "SIT_OUT"
+ORDER = {EXIT: 0, TRIM: 1, MOVE_STOP: 2, ENTER: 3, HOLD: 4, REANALYSE: 5, SIT_OUT: 6}
+
+
+@dataclass
+class Action:
+    kind: str
+    ticker: str
+    summary: str
+    qty: float = 0
+    order: dict | None = None        # what would be sent to the broker
+    checks: list[Check] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["checks"] = [asdict(c) for c in self.checks]
+        return d

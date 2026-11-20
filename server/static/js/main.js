@@ -11,6 +11,7 @@ import * as runs from "./pages/runs.js";
 import * as run from "./pages/run.js";
 import * as decisions from "./pages/decisions.js";
 import * as system from "./pages/system.js";
+import * as execution from "./pages/execution.js";
 import * as inspector from "./components/inspector.js";
 import * as launchDialog from "./components/launch.js";
 
@@ -21,6 +22,7 @@ const ROUTES = [
   [/^#\/runs$/, runs],
   [/^#\/runs\/([\w-]+)$/, run, (m) => ({ id: m[1] })],
   [/^#\/decisions$/, decisions],
+  [/^#\/execution$/, execution],
   [/^#\/system$/, system],
 ];
 
@@ -93,6 +95,7 @@ document.addEventListener("click", async (ev) => {
   else if (action === "open-launch") { launchDialog.show(); render(); }
   else if (action === "close-launch") { launchDialog.hide(); render(); }
   else if (action === "toggle-nav") document.body.classList.toggle("nav-open");
+  else if (action === "replan") execution.onAction("replan");
 });
 document.addEventListener("change", async (ev) => {
   if (ev.target.matches("[data-action=focus-run]")) {

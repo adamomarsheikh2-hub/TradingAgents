@@ -1,0 +1,92 @@
+// Execution: today's dry-run plan from the rules, and the policy behind it.
+import { changed } from "../store.js";
+import { api } from "../api.js";
+import { esc, num } from "../format.js";
+import { panel, kpi, kv, empty } from "../ui.js";
+
+export const title = "Execution";
+
+let plan = null, loading = false, error = null;
+
+function load() {
+  if (loading) return;
+  loading = true;
+  api.plan().then((p) => { plan = p; error = null; }).catch((e) => { error = e.message; })
+    .finally(() => { loading = false; changed(); });
+}
+
+const TONE = { ENTER: "pos", EXIT: "neg", TRIM: "warn", MOVE_STOP: "cyan", HOLD: "muted", REANALYSE: "cyan", SIT_OUT: "muted" };
+
+export function render() {
+  if (!plan && !error) { load(); return `<div class="loading">Running today's rules…</div>`; }
+  if (error) return `<div class="alert">${esc(error)}</div>`;
+  const p = plan.policy, x = plan.exposure, a = plan.account;
+  const counts = plan.actions.reduce((m, act) => ({ ...m, [act.kind]: (m[act.kind] || 0) + 1 }), {});
+
+  const kpis = `<div class="kpis">
+    ${kpi("Mode", `<span class="${plan.mode === "live" ? "c-neg" : "c-pos"}">${esc(plan.mode.toUpperCase())}</span>`, plan.mode === "live" ? "real orders" : "dry run, nothing sent")}
+    ${kpi("Equity", "$" + num(Math.round(a.equity)), `peak $${num(Math.round(a.peak_equity))}${a.halted ? " · HALTED" : ""}`)}
+    ${kpi("Leverage after plan", `${x.leverage_after ?? 0}x`, `cap ${p.leverage_cap}x${p.allow_margin ? " (margin on)" : " (no margin)"}`)}
+    ${kpi("Entries", num(counts.ENTER || 0), `${counts.SIT_OUT || 0} sat out`)}
+    ${kpi("Exits / trims", num((counts.EXIT || 0) + (counts.TRIM || 0)), `${counts.MOVE_STOP || 0} stops raised`)}
+    ${kpi("To analyse", num(plan.analyse.length), `budget ${p.max_analyses_per_day}/day`)}
+  </div>`;
+
+  const actions = plan.actions.length ? plan.actions.map(action).join("") : empty("No decisions or positions to act on.");
+  const queue = plan.analyse.length || plan.analyse_later.length
+    ? `<ol class="queue">${plan.analyse.map((t) => `<li><b class="mono">${esc(t)}</b><span class="muted">today</span></li>`).join("")}${plan.analyse_later.map((t) => `<li class="later"><b class="mono">${esc(t)}</b><span class="muted">over budget, tomorrow</span></li>`).join("")}</ol>`
+    : empty("Nothing due. Add names with EXEC_WATCHLIST.");
+
+  return `${kpis}
+    <div class="cols-2-1">
+      ${panel(`plan · ${plan.date}`, actions, { aside: `<button class="btn ghost small-btn" data-action="replan">Re-run rules</button>` })}
+      <div class="stack">
+        ${panel("analysis queue", queue)}
+        ${panel("policy", policyTable(p), { aside: `<span class="muted small">EXEC_* variables</span>` })}
+      </div>
+    </div>
+    ${plan.missing_prices?.length ? `<div class="alert">No prices for ${esc(plan.missing_prices.join(", "))}: skipped.</div>` : ""}
+    <p class="muted small">The agents choose direction; these fixed rules choose whether, how much, and with what protection. Research output, not financial advice.</p>`;
+}
+
+function action(a) {
+  const tone = TONE[a.kind] || "muted";
+  const o = a.order;
+  const order = o ? `<div class="order-line mono">${o.type === "bracket"
+    ? `BUY ${o.qty} ${esc(o.symbol)} · limit ${o.entry.price} · stop ${o.stop_loss} · tp ${o.take_profit} · risk $${num(o.risk)} · value $${num(o.value)} · ${esc(o.entry.time_in_force)}`
+    : esc(Object.entries(o).map(([k, v]) => `${k} ${v}`).join(" · "))}</div>` : "";
+  const checks = a.checks.length > 1 ? `<details class="checks-list"><summary>${a.checks.filter((c) => c.ok).length}/${a.checks.length} rules passed</summary>
+      <ul>${a.checks.map((c) => `<li class="${c.ok ? "ok" : "no"}"><span>${c.ok ? "✓" : "✕"}</span><b>${esc(c.rule)}</b><em>${esc(c.detail)}</em></li>`).join("")}</ul>
+    </details>` : a.checks.map((c) => `<div class="muted small">${esc(c.detail)}</div>`).join("");
+  return `<div class="act">
+    <div class="act-head"><span class="act-kind k-${tone}">${esc(a.kind.replace("_", " "))}</span><b class="mono">${esc(a.ticker)}</b><span>${esc(a.summary)}</span></div>
+    ${order}${checks}
+  </div>`;
+}
+
+function policyTable(p) {
+  return kv([
+    ["Risk per trade", `${p.risk_per_trade_pct}% of equity`],
+    ["Overweight size", `${p.overweight_size * 100}% of a Buy`],
+    ["Max position", `${p.max_position_pct}% of equity`],
+    ["Min reward : risk", `${p.min_reward_risk}`],
+    ["Stop range", `${p.min_stop_atr}–${p.max_stop_atr} ATR (fallback ${p.fallback_stop_atr} ATR)`],
+    ["Max chase", `+${p.max_chase_pct}% over entry`],
+    ["Decision max age", `${p.max_decision_age_days} days`],
+    ["Max positions", `${p.max_open_positions}`],
+    ["Leverage", `${p.leverage_cap}x ${p.allow_margin ? "(margin allowed)" : "(cash only)"}`],
+    ["Shorting", p.allow_short ? "allowed" : "off"],
+    ["Daily loss stop", `${p.max_daily_loss_pct}%`],
+    ["Drawdown halt", `${p.max_drawdown_pct}% from peak`],
+    ["Losing streak", `${p.losing_streak} losses → risk ×${p.streak_risk_factor}`],
+    ["Breakeven", `at +${p.breakeven_at_r}R`],
+    ["Trail", `${p.trail_atr} ATR under the high`],
+    ["Scale out", `${p.scale_out_pct}% at target`],
+    ["Time stop", `${p.max_holding_days} days if under ${p.time_stop_min_r}R`],
+    ["Re-analyse", `every ${p.reanalyse_every_days} days or ${p.reanalyse_move_atr} ATR move`],
+  ].map(([k, v]) => [k, `<span class="mono">${esc(String(v))}</span>`]));
+}
+
+export function onAction(name) {
+  if (name === "replan") { plan = null; load(); }
+}

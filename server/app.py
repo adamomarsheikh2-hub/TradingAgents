@@ -176,6 +176,56 @@ def prices(ticker: str, days: int = 160):
              "c": num(r["Close"]), "v": num(r.get("Volume"))} for _, r in df.iterrows()]
 
 
+@app.get("/api/policy")
+def policy():
+    from execution import load_policy
+
+    return load_policy().to_dict()
+
+
+@app.get("/api/plan")
+def plan():
+    """Today's trading plan from the latest decisions and the paper account. A dry
+    run: nothing is sent to a broker."""
+    from pathlib import Path
+
+    from execution import Decision, Market, broker_for, daily_plan, load_policy
+    from execution.levels import atr
+    from tradingagents.dataflows.config import run_config
+    from tradingagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
+
+    pol = load_policy()
+    try:
+        broker = broker_for(pol, Path(DEFAULT_CONFIG["results_dir"]) / "execution")
+    except (PermissionError, NotImplementedError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    account = broker.account()
+
+    latest: dict[str, Decision] = {}
+    for run in sorted(manager.runs.values(), key=lambda r: r.created):
+        d = next((e for e in reversed(run.events) if e["type"] == "decision"), None)
+        if d:
+            latest[run.ticker] = Decision(run.ticker, str(d.get("rating") or "").upper(), d.get("text", ""), run.trade_date, run.id)
+
+    today = date.today().isoformat()
+    markets, missing = {}, []
+    with run_config(DEFAULT_CONFIG.copy()):
+        for ticker in set(latest) | {p.ticker for p in account.positions}:
+            try:
+                df = load_ohlcv(ticker, today).tail(60)
+                bars = [{"h": float(r["High"]), "l": float(r["Low"]), "c": float(r["Close"])} for _, r in df.iterrows()]
+                last = bars[-1]
+                markets[ticker] = Market(last["c"], atr(bars, pol.atr_period), today, last["h"], last["l"])
+            except Exception:   # a symbol with no prices is reported, not fatal
+                missing.append(ticker)
+    result = daily_plan(account, latest, markets, pol, today)
+    result["missing_prices"] = missing
+    result["account"] = {"equity": account.equity, "buying_power": account.buying_power, "peak_equity": account.peak_equity,
+                         "positions": len(account.positions), "halted": account.halted}
+    result["policy"] = pol.to_dict()
+    return result
+
+
 @app.get("/api/diag/news")
 def diag_news(ticker: str = "NVDA", days: int = 7, x_app_password: str | None = Header(default=None)):
     """Fetch ticker news through the configured vendor chain, as the News Analyst would.

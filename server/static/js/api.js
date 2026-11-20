@@ -12,6 +12,8 @@ export const api = {
   runs: () => json("/api/runs"),
   run: (id) => json(`/api/runs/${id}`),
   decisions: () => json("/api/decisions"),
+  plan: () => json("/api/plan"),
+  policy: () => json("/api/policy"),
   prices: (ticker) => json(`/api/prices?ticker=${encodeURIComponent(ticker)}&days=160`),
   sample: () => json("/static/demo-run.json"),
   start: (body, password) => json("/api/runs", {

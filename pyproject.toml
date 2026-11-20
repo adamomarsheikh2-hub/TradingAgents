@@ -52,11 +52,11 @@ tradingagents = "cli.main:app"
 version = {attr = "tradingagents.__version__"}
 
 [tool.setuptools.packages.find]
-include = ["tradingagents*", "cli*", "server*"]
+include = ["tradingagents*", "cli*", "server*", "execution*"]
 
 [tool.setuptools.package-data]
 cli = ["static/*"]
-server = ["static/*"]
+server = ["static/*", "static/**/*"]
 tradingagents = ["assets/*.svg"]
 
 [tool.pytest.ini_options]

@@ -359,3 +359,24 @@ blockquote { margin: 10px 0 0; padding: 8px 12px; border-left: 2px solid var(--c
   .graph-shell { height: calc(100vh - 170px); }
   .hud-stats { grid-template-columns: repeat(2, auto); } .hud-legend, .hud-hint { display: none; }
 }
+
+/* -------------------------------------------------------------- execution */
+.stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.act { padding: 12px 0; border-bottom: 1px dashed var(--line); }
+.act:first-child { padding-top: 0; } .act:last-child { border-bottom: 0; }
+.act-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.act-head > span:last-child { color: #c4cfdc; }
+.act-kind { font: 600 10px var(--mono); letter-spacing: .12em; padding: 2px 7px; border: 1px solid currentColor; border-radius: 2px; }
+.act-kind.k-pos { color: var(--pos); background: #3ddc9712; } .act-kind.k-neg { color: var(--neg); background: #ff5c6c12; }
+.act-kind.k-warn { color: var(--warn); } .act-kind.k-cyan { color: var(--cyan); } .act-kind.k-muted { color: var(--dim); }
+.order-line { margin: 8px 0 0; padding: 7px 10px; background: #05080c; border: 1px solid #18202b; font-size: 11.5px; color: #9fe3c5; overflow-x: auto; white-space: nowrap; }
+.checks-list { margin-top: 8px; font-size: 12px; }
+.checks-list summary { cursor: pointer; color: var(--dim); font: 11px var(--mono); }
+.checks-list ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.checks-list li { display: grid; grid-template-columns: 16px 170px 1fr; gap: 8px; font: 11.5px var(--mono); }
+.checks-list li.ok span { color: var(--pos); } .checks-list li.no span, .checks-list li.no b { color: var(--neg); }
+.checks-list em { font-style: normal; color: var(--dim); }
+.queue { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.queue li span { margin-left: 10px; font-size: 11.5px; } .queue li.later { opacity: .6; }
+.small-btn { padding: 3px 9px; font-size: 11.5px; }
+@media (max-width: 820px) { .checks-list li { grid-template-columns: 16px 1fr; } .checks-list em { grid-column: 2; } }
