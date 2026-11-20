@@ -35,7 +35,7 @@ def review_position(pos: Position, market: Market, policy: Policy, decision: Dec
     # 1. The stop traded: the position is gone, whatever else is true.
     if (market.low if market.low is not None else price) <= pos.stop:
         return [Action(EXIT, pos.ticker, f"Stop {pos.stop:.2f} traded: position closed at about {pos.r_multiple(pos.stop):+.2f}R",
-                       pos.qty, {"type": "market", "side": "sell", "qty": pos.qty, "reason": "stop"}, [state])]
+                       pos.qty, {"type": "market", "side": "sell", "symbol": pos.ticker, "qty": pos.qty, "reason": "stop"}, [state])]
 
     # 2. A fresh call on the name overrides the plan.
     fresh = decision and (pos.last_analysis is None or decision.trade_date > pos.last_analysis)
@@ -43,18 +43,18 @@ def review_position(pos: Position, market: Market, policy: Policy, decision: Dec
         rating = decision.rating.upper()
         if rating == "SELL":
             return [Action(EXIT, pos.ticker, f"New SELL call: exit at market ({r_now:+.2f}R)", pos.qty,
-                           {"type": "market", "side": "sell", "qty": pos.qty, "reason": "sell rating"}, [state])]
+                           {"type": "market", "side": "sell", "symbol": pos.ticker, "qty": pos.qty, "reason": "sell rating"}, [state])]
         if rating == "UNDERWEIGHT":
             qty = max(1, int(pos.qty // 2))
             return [Action(TRIM, pos.ticker, f"New UNDERWEIGHT call: sell half ({qty})", qty,
-                           {"type": "market", "side": "sell", "qty": qty, "reason": "underweight rating"}, [state])]
+                           {"type": "market", "side": "sell", "symbol": pos.ticker, "qty": qty, "reason": "underweight rating"}, [state])]
 
     actions: list[Action] = []
     # 3. Target reached: bank part, let the rest trail.
     if pos.target and high >= pos.target and not pos.scaled_out:
         qty = max(1, int(pos.qty * policy.scale_out_pct / 100))
         actions.append(Action(TRIM, pos.ticker, f"Target {pos.target:.2f} reached: sell {qty} ({policy.scale_out_pct:g}%), trail the rest", qty,
-                              {"type": "market", "side": "sell", "qty": qty, "reason": "target"}, [state]))
+                              {"type": "market", "side": "sell", "symbol": pos.ticker, "qty": qty, "reason": "target"}, [state]))
 
     # 4. Tighten the stop: breakeven at +1R, then an ATR trail under the high.
     new_stop = pos.stop
@@ -72,7 +72,7 @@ def review_position(pos: Position, market: Market, policy: Policy, decision: Dec
     # 5. Time stop: a trade that has gone nowhere is capital doing nothing.
     if held >= policy.max_holding_days and r_now < policy.time_stop_min_r and not actions:
         return [Action(EXIT, pos.ticker, f"Time stop: {held} days held at {r_now:+.2f}R (needs {policy.time_stop_min_r:g}R by day {policy.max_holding_days})",
-                       pos.qty, {"type": "market", "side": "sell", "qty": pos.qty, "reason": "time stop"}, [state])]
+                       pos.qty, {"type": "market", "side": "sell", "symbol": pos.ticker, "qty": pos.qty, "reason": "time stop"}, [state])]
 
     # 6. Fresh eyes: re-run the agents on a schedule, or after a big move.
     since = _days(pos.last_analysis, market.date) if pos.last_analysis else held

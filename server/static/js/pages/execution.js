@@ -1,5 +1,5 @@
 // Execution: today's dry-run plan from the rules, and the policy behind it.
-import { changed } from "../store.js";
+import { state, changed } from "../store.js";
 import { api } from "../api.js";
 import { esc, num } from "../format.js";
 import { panel, kpi, kv, empty } from "../ui.js";
@@ -7,19 +7,31 @@ import { panel, kpi, kv, empty } from "../ui.js";
 export const title = "Execution";
 
 let plan = null, loading = false, error = null;
+let broker = null, brokerError = null, sending = false, sent = null, sendError = null;
 
 function load() {
   if (loading) return;
   loading = true;
   api.plan().then((p) => { plan = p; error = null; }).catch((e) => { error = e.message; })
     .finally(() => { loading = false; changed(); });
+  api.broker().then((b) => { broker = b; brokerError = null; }).catch((e) => { brokerError = e.message; }).finally(changed);
+}
+
+async function send() {
+  const password = state.password || prompt("APP_PASSWORD to send today's plan to the broker:");
+  if (!password) return;
+  if (!confirm(`Send today's plan to ${broker?.broker || "the broker"}? Paper account: no real money.`)) return;
+  state.password = password;
+  sending = true; sendError = null; changed();
+  try { sent = await api.execute(password); } catch (e) { sendError = e.message; }
+  sending = false; plan = null; load(); changed();
 }
 
 const TONE = { ENTER: "pos", EXIT: "neg", TRIM: "warn", MOVE_STOP: "cyan", HOLD: "muted", REANALYSE: "cyan", SIT_OUT: "muted" };
 
 export function render() {
   if (!plan && !error) { load(); return `<div class="loading">Running today's rules…</div>`; }
-  if (error) return `<div class="alert">${esc(error)}</div>`;
+  if (error) return `<div class="alert">${esc(error)}</div>${brokerPanel()}`;
   const p = plan.policy, x = plan.exposure, a = plan.account;
   const counts = plan.actions.reduce((m, act) => ({ ...m, [act.kind]: (m[act.kind] || 0) + 1 }), {});
 
@@ -39,8 +51,12 @@ export function render() {
 
   return `${kpis}
     <div class="cols-2-1">
-      ${panel(`plan · ${plan.date}`, actions, { aside: `<button class="btn ghost small-btn" data-action="replan">Re-run rules</button>` })}
       <div class="stack">
+        ${panel(`plan · ${plan.date}`, actions, { aside: `<span class="row-actions"><button class="btn ghost small-btn" data-action="replan">Re-run rules</button><button class="btn primary small-btn" data-action="execute" ${sending ? "disabled" : ""}>${sending ? "Sending…" : "Execute plan"}</button></span>` })}
+        ${sent || sendError ? panel("last execution", results()) : ""}
+      </div>
+      <div class="stack">
+        ${brokerPanel()}
         ${panel("analysis queue", queue)}
         ${panel("policy", policyTable(p), { aside: `<span class="muted small">EXEC_* variables</span>` })}
       </div>
@@ -87,6 +103,25 @@ function policyTable(p) {
   ].map(([k, v]) => [k, `<span class="mono">${esc(String(v))}</span>`]));
 }
 
+function brokerPanel() {
+  if (brokerError) return panel("broker", `<div class="alert">${esc(brokerError)}</div><p class="muted small">For Alpaca paper: set EXEC_BROKER=alpaca, ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY in Railway.</p>`);
+  if (!broker) return panel("broker", `<div class="muted small">Connecting…</div>`);
+  const rows = broker.broker === "local"
+    ? [["Broker", "local paper book"], ["Orders", "journalled, not filled"]]
+    : [["Broker", "Alpaca · paper"], ["Account", esc(broker.account_status || "—")], ["Equity", "$" + num(Math.round(broker.equity))],
+       ["Buying power", "$" + num(Math.round(broker.buying_power))], ["Market", broker.market_open ? "open" : `closed · opens ${esc(String(broker.next_open || "").slice(0, 16).replace("T", " "))}`],
+       ["Trading blocked", broker.trading_blocked ? "YES" : "no"]];
+  const journal = (broker.journal || []).slice(-8).reverse().map((j) => `<li><span class="mono muted">${esc(String(j.at || j.date || "").slice(5, 16).replace("T", " "))}</span> ${esc(j.event || j.status || j.type)} <b class="mono">${esc(j.symbol || "")}</b> <span class="muted">${esc([j.qty && `qty ${j.qty}`, j.limit && `@ ${j.limit}`, j.stop && `stop ${j.stop}`, j.r != null && `${j.r}R`, j.reason].filter(Boolean).join(" · "))}</span></li>`).join("");
+  return panel("broker", kv(rows.map(([k, v]) => [k, `<span class="mono">${v}</span>`])) + (journal ? `<ol class="journal">${journal}</ol>` : ""));
+}
+
+function results() {
+  if (sendError) return `<div class="alert">${esc(sendError)}</div>`;
+  if (!sent.results.length) return `<p class="muted">Nothing to send today.</p>`;
+  return `<ul class="sent">${sent.results.map((r) => `<li class="r-${esc(r.status)}"><b class="mono">${esc(r.symbol)}</b> ${esc(r.kind)} · <span>${esc(r.status)}</span> <em>${esc(typeof r.detail === "string" ? r.detail : r.detail?.event || "")}</em></li>`).join("")}</ul>`;
+}
+
 export function onAction(name) {
   if (name === "replan") { plan = null; load(); }
+  if (name === "execute") send();
 }

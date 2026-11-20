@@ -176,6 +176,49 @@ def prices(ticker: str, days: int = 160):
              "c": num(r["Close"]), "v": num(r.get("Volume"))} for _, r in df.iterrows()]
 
 
+def _broker(pol):
+    from pathlib import Path
+
+    from execution import broker_for
+
+    try:
+        return broker_for(pol, Path(DEFAULT_CONFIG["results_dir"]) / "execution")
+    except Exception as exc:   # live locked, keys missing
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.get("/api/broker")
+def broker_status():
+    """Which broker the plan runs on, and whether it answers."""
+    from execution import load_policy
+
+    pol = load_policy()
+    broker = _broker(pol)
+    if not hasattr(broker, "status"):
+        return {"broker": "local", "detail": "simulated paper book on disk; orders are journalled, not filled",
+                "journal": broker.journal()[-30:]}
+    try:
+        return {**broker.status(), "journal": broker.journal()[-30:]}
+    except Exception as exc:
+        raise HTTPException(502, f"broker: {exc}") from exc
+
+
+@app.post("/api/execute")
+def execute(x_app_password: str | None = Header(default=None)):
+    """Send today's plan to the broker. Needs APP_PASSWORD to be set and given:
+    a public page must never be able to place orders."""
+    if not os.getenv("APP_PASSWORD"):
+        raise HTTPException(403, "Set APP_PASSWORD in Railway before orders can be sent from this page.")
+    _check_password(x_app_password)
+    from execution import load_policy
+    from execution.execute import execute_plan
+
+    pol = load_policy()
+    result = plan()
+    results = execute_plan(_broker(pol), result)
+    return {"date": result["date"], "broker": pol.broker, "results": results}
+
+
 @app.get("/api/policy")
 def policy():
     from execution import load_policy
@@ -187,19 +230,17 @@ def policy():
 def plan():
     """Today's trading plan from the latest decisions and the paper account. A dry
     run: nothing is sent to a broker."""
-    from pathlib import Path
-
-    from execution import Decision, Market, broker_for, daily_plan, load_policy
+    from execution import Decision, Market, daily_plan, load_policy
     from execution.levels import atr
     from tradingagents.dataflows.config import run_config
     from tradingagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
 
     pol = load_policy()
+    broker = _broker(pol)
     try:
-        broker = broker_for(pol, Path(DEFAULT_CONFIG["results_dir"]) / "execution")
-    except (PermissionError, NotImplementedError) as exc:
-        raise HTTPException(409, str(exc)) from exc
-    account = broker.account()
+        account = broker.account()
+    except Exception as exc:   # bad keys, Alpaca down: say so on the page
+        raise HTTPException(502, f"broker: {exc}") from exc
 
     latest: dict[str, Decision] = {}
     for run in sorted(manager.runs.values(), key=lambda r: r.created):

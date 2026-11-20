@@ -95,7 +95,7 @@ document.addEventListener("click", async (ev) => {
   else if (action === "open-launch") { launchDialog.show(); render(); }
   else if (action === "close-launch") { launchDialog.hide(); render(); }
   else if (action === "toggle-nav") document.body.classList.toggle("nav-open");
-  else if (action === "replan") execution.onAction("replan");
+  else if (action === "replan" || action === "execute") execution.onAction(action);
 });
 document.addEventListener("change", async (ev) => {
   if (ev.target.matches("[data-action=focus-run]")) {

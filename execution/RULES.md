@@ -94,9 +94,28 @@ Checked in this order:
 6. **Re-analyse** every 5 days, or sooner if price has moved 2 ATR since the last analysis.
 7. Otherwise **HOLD**.
 
-## 5. What is not built yet
+## 5. Brokers
 
-- A live broker adapter. Alpaca paper first, then live behind the two switches.
-- Fills in the paper account. Orders are journalled; filling them from daily bars comes next.
-- A scheduler to run the scan and the queued analyses each evening.
+| `EXEC_BROKER` | What happens |
+|---|---|
+| `local` (default) | a simulated paper book on the volume; orders are journalled, not filled |
+| `alpaca` | **Alpaca paper trading**; needs `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` (paper keys) |
+
+How orders map to Alpaca:
+- **Entry** → a GTC limit **bracket** order: the buy, plus a stop-loss and a take-profit that Alpaca holds, so protection survives this service being down. Unfilled entries are cancelled after 3 days.
+- **Exit / trim** → the name's open protective orders are cancelled first (Alpaca reserves those shares), then a market sell. What's left is re-protected: stop + target as an OCO after an Underweight trim, or just the stop after taking profit at the target.
+- **Raise stop** → the live stop order is amended in place.
+- **Stop already traded** → nothing is sent; Alpaca's stop closed it.
+
+Safety:
+- Orders are only sent by **Execute plan** on the Execution page (or `POST /api/execute`), and only when `APP_PASSWORD` is set and given.
+- Running it twice in a day doesn't double a position: an entry is skipped while one is already open.
+- Live trading is locked in code: only the paper endpoint is accepted.
+
+The adapter keeps a small book (`alpaca_state.json` on the volume) for what Alpaca doesn't store: each position's initial stop (one R), open date, high since entry, the equity peak, and closed trades' R (for the losing-streak rule).
+
+## 6. What is not built yet
+
+- A scheduler to run the scan, the queued analyses and the execution each evening. For now it's the button.
 - Earnings and event blackouts (no new entries just before earnings).
+- Live trading.

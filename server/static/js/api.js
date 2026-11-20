@@ -13,6 +13,8 @@ export const api = {
   run: (id) => json(`/api/runs/${id}`),
   decisions: () => json("/api/decisions"),
   plan: () => json("/api/plan"),
+  broker: () => json("/api/broker"),
+  execute: (password) => json("/api/execute", { method: "POST", headers: { "X-App-Password": password || "" } }),
   policy: () => json("/api/policy"),
   prices: (ticker) => json(`/api/prices?ticker=${encodeURIComponent(ticker)}&days=160`),
   sample: () => json("/static/demo-run.json"),

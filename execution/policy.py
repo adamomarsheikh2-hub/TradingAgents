@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass, fields
 class Policy:
     # --- mode -----------------------------------------------------------
     mode: str = "paper"                 # paper | live. Live also needs EXEC_LIVE_CONFIRM=yes.
+    broker: str = "local"               # local (simulated book on disk) | alpaca (Alpaca paper account)
     allow_short: bool = False           # a Sell on a flat book is sat out, not shorted
 
     # --- per-trade risk ---------------------------------------------------
@@ -99,6 +100,8 @@ def load_policy(env=None) -> Policy:
     if "watchlist" in values and isinstance(values["watchlist"], list):
         values["watchlist"] = tuple(v.upper() for v in values["watchlist"])
     policy = Policy(**{k: v for k, v in values.items() if k in {f.name for f in fields(Policy)}})
+    if policy.broker not in ("local", "alpaca"):
+        raise ValueError(f"EXEC_BROKER must be local or alpaca, got {policy.broker!r}")
     if policy.mode not in ("paper", "live"):
         raise ValueError(f"EXEC_MODE must be paper or live, got {policy.mode!r}")
     return policy

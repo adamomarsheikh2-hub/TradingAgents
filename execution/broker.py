@@ -71,5 +71,10 @@ def broker_for(policy, data_dir: str | Path, env=None) -> Broker:
     if policy.mode == "live":
         if env.get("EXEC_LIVE_CONFIRM") != "yes":
             raise PermissionError("EXEC_MODE=live needs EXEC_LIVE_CONFIRM=yes as well; refusing to trade live.")
-        raise NotImplementedError("No live broker adapter is installed yet; run in paper mode.")
+        raise NotImplementedError("Live trading is locked: only paper accounts are enabled.")
+    if policy.broker == "alpaca":
+        from .alpaca import AlpacaBroker
+
+        return AlpacaBroker(env.get("ALPACA_API_KEY_ID", ""), env.get("ALPACA_API_SECRET_KEY", ""),
+                            Path(data_dir) / "alpaca_state.json")
     return PaperBroker(Path(data_dir) / "paper_account.json")
