@@ -38,6 +38,22 @@ async def revalidate_static(request, call_next):
         response.headers["Cache-Control"] = "no-cache"
     return response
 manager = RunManager()
+autopilot = None
+
+
+@app.on_event("startup")
+def start_autopilot():
+    """The nightly cycle runs in this process; it acts only when EXEC_AUTO=on."""
+    global autopilot
+    from .autopilot import Autopilot
+
+    autopilot = Autopilot(manager)
+    autopilot.start()
+
+
+@app.get("/api/autopilot")
+def autopilot_status():
+    return autopilot.status() if autopilot else {"enabled": False, "phase": "not started"}
 
 
 class RunRequest(BaseModel):
@@ -177,12 +193,10 @@ def prices(ticker: str, days: int = 160):
 
 
 def _broker(pol):
-    from pathlib import Path
-
-    from execution import broker_for
+    from .trading import make_broker
 
     try:
-        return broker_for(pol, Path(DEFAULT_CONFIG["results_dir"]) / "execution")
+        return make_broker(pol)
     except Exception as exc:   # live locked, keys missing
         raise HTTPException(409, str(exc)) from exc
 
@@ -203,22 +217,6 @@ def broker_status():
         raise HTTPException(502, f"broker: {exc}") from exc
 
 
-@app.post("/api/execute")
-def execute(x_app_password: str | None = Header(default=None)):
-    """Send today's plan to the broker. Needs APP_PASSWORD to be set and given:
-    a public page must never be able to place orders."""
-    if not os.getenv("APP_PASSWORD"):
-        raise HTTPException(403, "Set APP_PASSWORD in Railway before orders can be sent from this page.")
-    _check_password(x_app_password)
-    from execution import load_policy
-    from execution.execute import execute_plan
-
-    pol = load_policy()
-    result = plan()
-    results = execute_plan(_broker(pol), result)
-    return {"date": result["date"], "broker": pol.broker, "results": results}
-
-
 @app.get("/api/policy")
 def policy():
     from execution import load_policy
@@ -228,43 +226,18 @@ def policy():
 
 @app.get("/api/plan")
 def plan():
-    """Today's trading plan from the latest decisions and the paper account. A dry
-    run: nothing is sent to a broker."""
-    from execution import Decision, Market, daily_plan, load_policy
-    from execution.levels import atr
-    from tradingagents.dataflows.config import run_config
-    from tradingagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
+    """Today's plan from the latest decisions and the broker account. Viewing it
+    sends nothing; the autopilot carries it out after the close."""
+    from execution import load_policy
+
+    from .trading import build_plan
 
     pol = load_policy()
     broker = _broker(pol)
     try:
-        account = broker.account()
+        return build_plan(manager, pol, broker)
     except Exception as exc:   # bad keys, Alpaca down: say so on the page
         raise HTTPException(502, f"broker: {exc}") from exc
-
-    latest: dict[str, Decision] = {}
-    for run in sorted(manager.runs.values(), key=lambda r: r.created):
-        d = next((e for e in reversed(run.events) if e["type"] == "decision"), None)
-        if d:
-            latest[run.ticker] = Decision(run.ticker, str(d.get("rating") or "").upper(), d.get("text", ""), run.trade_date, run.id)
-
-    today = date.today().isoformat()
-    markets, missing = {}, []
-    with run_config(DEFAULT_CONFIG.copy()):
-        for ticker in set(latest) | {p.ticker for p in account.positions}:
-            try:
-                df = load_ohlcv(ticker, today).tail(60)
-                bars = [{"h": float(r["High"]), "l": float(r["Low"]), "c": float(r["Close"])} for _, r in df.iterrows()]
-                last = bars[-1]
-                markets[ticker] = Market(last["c"], atr(bars, pol.atr_period), today, last["h"], last["l"])
-            except Exception:   # a symbol with no prices is reported, not fatal
-                missing.append(ticker)
-    result = daily_plan(account, latest, markets, pol, today)
-    result["missing_prices"] = missing
-    result["account"] = {"equity": account.equity, "buying_power": account.buying_power, "peak_equity": account.peak_equity,
-                         "positions": len(account.positions), "halted": account.halted}
-    result["policy"] = pol.to_dict()
-    return result
 
 
 @app.get("/api/diag/news")

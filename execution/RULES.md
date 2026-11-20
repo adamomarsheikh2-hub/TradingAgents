@@ -108,14 +108,26 @@ How orders map to Alpaca:
 - **Stop already traded** → nothing is sent; Alpaca's stop closed it.
 
 Safety:
-- Orders are only sent by **Execute plan** on the Execution page (or `POST /api/execute`), and only when `APP_PASSWORD` is set and given.
+- Orders are sent only by the **autopilot** (section 6); no page or endpoint can send them.
 - Running it twice in a day doesn't double a position: an entry is skipped while one is already open.
 - Live trading is locked in code: only the paper endpoint is accepted.
 
 The adapter keeps a small book (`alpaca_state.json` on the volume) for what Alpaca doesn't store: each position's initial stop (one R), open date, high since entry, the equity peak, and closed trades' R (for the losing-streak rule).
 
-## 6. What is not built yet
+## 6. The autopilot
 
-- A scheduler to run the scan, the queued analyses and the execution each evening. For now it's the button.
+With `EXEC_AUTO=on`, every US trading day at `EXEC_AUTO_TIME` (New York time, default 16:30, after the close):
+
+1. **Sync** the broker: new fills, closed trades (their R), and entries unfilled past the TTL are cancelled.
+2. **Plan** the analysis queue (section 1), up to `EXEC_MAX_ANALYSES_PER_DAY`.
+3. **Analyse** each name in turn, waiting for any run started by hand to finish first.
+4. **Re-plan** with the fresh decisions and **send** every order.
+5. Only then mark the analysed names as reviewed, so today's calls are acted on before they count as "seen".
+
+Weekends and market holidays (from Alpaca's calendar) are skipped. A restart mid-cycle resumes the same evening. A failing broker is retried at most 3 times a day. The Execution page shows the autopilot's state, next run, last cycle and log.
+
+## 7. What is not built yet
+
 - Earnings and event blackouts (no new entries just before earnings).
+- Short entries (Sell signals on names not held are sat out).
 - Live trading.

@@ -14,7 +14,7 @@ export const api = {
   decisions: () => json("/api/decisions"),
   plan: () => json("/api/plan"),
   broker: () => json("/api/broker"),
-  execute: (password) => json("/api/execute", { method: "POST", headers: { "X-App-Password": password || "" } }),
+  autopilot: () => json("/api/autopilot"),
   policy: () => json("/api/policy"),
   prices: (ticker) => json(`/api/prices?ticker=${encodeURIComponent(ticker)}&days=160`),
   sample: () => json("/static/demo-run.json"),

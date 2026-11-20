@@ -7,7 +7,7 @@ import { panel, kpi, kv, empty } from "../ui.js";
 export const title = "Execution";
 
 let plan = null, loading = false, error = null;
-let broker = null, brokerError = null, sending = false, sent = null, sendError = null;
+let broker = null, brokerError = null, auto = null;
 
 function load() {
   if (loading) return;
@@ -15,17 +15,10 @@ function load() {
   api.plan().then((p) => { plan = p; error = null; }).catch((e) => { error = e.message; })
     .finally(() => { loading = false; changed(); });
   api.broker().then((b) => { broker = b; brokerError = null; }).catch((e) => { brokerError = e.message; }).finally(changed);
+  api.autopilot().then((a) => { auto = a; }).catch(() => {}).finally(changed);
 }
-
-async function send() {
-  const password = state.password || prompt("APP_PASSWORD to send today's plan to the broker:");
-  if (!password) return;
-  if (!confirm(`Send today's plan to ${broker?.broker || "the broker"}? Paper account: no real money.`)) return;
-  state.password = password;
-  sending = true; sendError = null; changed();
-  try { sent = await api.execute(password); } catch (e) { sendError = e.message; }
-  sending = false; plan = null; load(); changed();
-}
+// The autopilot works on its own; refresh its panel while the page is open.
+setInterval(() => { if (location.hash === "#/execution") api.autopilot().then((a) => { auto = a; changed(); }).catch(() => {}); }, 30000);
 
 const TONE = { ENTER: "pos", EXIT: "neg", TRIM: "warn", MOVE_STOP: "cyan", HOLD: "muted", REANALYSE: "cyan", SIT_OUT: "muted" };
 
@@ -36,7 +29,7 @@ export function render() {
   const counts = plan.actions.reduce((m, act) => ({ ...m, [act.kind]: (m[act.kind] || 0) + 1 }), {});
 
   const kpis = `<div class="kpis">
-    ${kpi("Mode", `<span class="${plan.mode === "live" ? "c-neg" : "c-pos"}">${esc(plan.mode.toUpperCase())}</span>`, plan.mode === "live" ? "real orders" : "dry run, nothing sent")}
+    ${kpi("Autopilot", auto?.enabled ? `<span class="c-pos">ON</span>` : `<span class="c-warn">OFF</span>`, auto?.enabled ? `${esc(plan.mode)} · ${esc(p.broker)} · next ${esc(String(auto.next_run || "—").slice(5, 16).replace("T", " "))} NY` : "set EXEC_AUTO=on")}
     ${kpi("Equity", "$" + num(Math.round(a.equity)), `peak $${num(Math.round(a.peak_equity))}${a.halted ? " · HALTED" : ""}`)}
     ${kpi("Leverage after plan", `${x.leverage_after ?? 0}x`, `cap ${p.leverage_cap}x${p.allow_margin ? " (margin on)" : " (no margin)"}`)}
     ${kpi("Entries", num(counts.ENTER || 0), `${counts.SIT_OUT || 0} sat out`)}
@@ -52,8 +45,8 @@ export function render() {
   return `${kpis}
     <div class="cols-2-1">
       <div class="stack">
-        ${panel(`plan · ${plan.date}`, actions, { aside: `<span class="row-actions"><button class="btn ghost small-btn" data-action="replan">Re-run rules</button><button class="btn primary small-btn" data-action="execute" ${sending ? "disabled" : ""}>${sending ? "Sending…" : "Execute plan"}</button></span>` })}
-        ${sent || sendError ? panel("last execution", results()) : ""}
+        ${panel(`plan preview · ${plan.date}`, actions, { aside: `<button class="btn ghost small-btn" data-action="replan">Refresh</button>` })}
+        ${autopilotPanel()}
       </div>
       <div class="stack">
         ${brokerPanel()}
@@ -115,13 +108,23 @@ function brokerPanel() {
   return panel("broker", kv(rows.map(([k, v]) => [k, `<span class="mono">${v}</span>`])) + (journal ? `<ol class="journal">${journal}</ol>` : ""));
 }
 
-function results() {
-  if (sendError) return `<div class="alert">${esc(sendError)}</div>`;
-  if (!sent.results.length) return `<p class="muted">Nothing to send today.</p>`;
-  return `<ul class="sent">${sent.results.map((r) => `<li class="r-${esc(r.status)}"><b class="mono">${esc(r.symbol)}</b> ${esc(r.kind)} · <span>${esc(r.status)}</span> <em>${esc(typeof r.detail === "string" ? r.detail : r.detail?.event || "")}</em></li>`).join("")}</ul>`;
+function autopilotPanel() {
+  if (!auto) return "";
+  const last = auto.last_summary;
+  const lastHtml = last && !last.skipped ? `<div class="auto-last">
+      <div class="muted small">last cycle ${esc(last.date)} · equity $${num(Math.round(last.equity || 0))}</div>
+      <ul class="sent">${(last.orders || []).map((r) => `<li class="r-${esc(r.status)}"><b class="mono">${esc(r.symbol)}</b> ${esc(r.kind)} · <span>${esc(r.status)}</span></li>`).join("") || `<li class="muted">no orders</li>`}</ul>
+      ${(last.analysed || []).length ? `<div class="muted small">analysed: ${last.analysed.map((a) => `${esc(a.ticker)} ${esc(a.rating || "—")}`).join(" · ")}</div>` : ""}
+    </div>` : last?.skipped ? `<div class="muted small">last: ${esc(last.skipped)}</div>` : "";
+  const log = (auto.log || []).slice(-14).reverse().map((l) => `<li><span class="mono muted">${esc(String(l.at).slice(5, 16).replace("T", " "))}</span> ${esc(l.msg)}</li>`).join("");
+  return panel("autopilot", kv([
+    ["State", auto.enabled ? `<span class="c-pos">ON</span> · ${esc(auto.phase)}` : `<span class="c-warn">OFF</span>`],
+    ["Runs at", esc(auto.run_at)],
+    ["Next run", esc(String(auto.next_run || "—").replace("T", " "))],
+    ["Last done", esc(auto.last_done || "never")],
+  ]) + lastHtml + (log ? `<ol class="journal">${log}</ol>` : ""), { aside: `<span class="muted small">after the close, every trading day</span>` });
 }
 
 export function onAction(name) {
   if (name === "replan") { plan = null; load(); }
-  if (name === "execute") send();
 }

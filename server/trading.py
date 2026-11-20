@@ -1,0 +1,65 @@
+"""Glue between the runs and the execution rules: the latest decision per
+ticker, today's prices, and the day's plan. Shared by the Execution page and
+the autopilot so both see exactly the same plan."""
+
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from execution import Decision, Market, broker_for, daily_plan
+from execution.levels import atr
+from tradingagents.dataflows.config import run_config
+from tradingagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
+from tradingagents.default_config import DEFAULT_CONFIG
+
+MARKET_TZ = ZoneInfo("America/New_York")
+
+
+def market_today() -> str:
+    """The trading date in New York, where the market's day ends."""
+    return datetime.now(MARKET_TZ).date().isoformat()
+
+
+def execution_dir() -> Path:
+    return Path(DEFAULT_CONFIG["results_dir"]) / "execution"
+
+
+def make_broker(policy):
+    return broker_for(policy, execution_dir())
+
+
+def latest_decisions(manager) -> dict[str, Decision]:
+    latest: dict[str, Decision] = {}
+    for run in sorted(manager.runs.values(), key=lambda r: r.created):
+        d = next((e for e in reversed(run.events) if e["type"] == "decision"), None)
+        if d:
+            latest[run.ticker] = Decision(run.ticker, str(d.get("rating") or "").upper(), d.get("text", ""), run.trade_date, run.id)
+    return latest
+
+
+def markets_for(tickers, policy, today: str) -> tuple[dict[str, Market], list[str]]:
+    markets, missing = {}, []
+    with run_config(DEFAULT_CONFIG.copy()):
+        for ticker in sorted(set(tickers)):
+            try:
+                df = load_ohlcv(ticker, today).tail(60)
+                bars = [{"h": float(r["High"]), "l": float(r["Low"]), "c": float(r["Close"])} for _, r in df.iterrows()]
+                last = bars[-1]
+                markets[ticker] = Market(last["c"], atr(bars, policy.atr_period), today, last["h"], last["l"])
+            except Exception:   # a symbol with no prices is reported, not fatal
+                missing.append(ticker)
+    return markets, missing
+
+
+def build_plan(manager, policy, broker, today: str | None = None) -> dict:
+    today = today or market_today()
+    account = broker.account()
+    latest = latest_decisions(manager)
+    markets, missing = markets_for(set(latest) | {p.ticker for p in account.positions}, policy, today)
+    result = daily_plan(account, latest, markets, policy, today)
+    result["missing_prices"] = missing
+    result["prices"] = {t: m.price for t, m in markets.items()}
+    result["account"] = {"equity": account.equity, "buying_power": account.buying_power, "peak_equity": account.peak_equity,
+                         "positions": len(account.positions), "halted": account.halted}
+    result["policy"] = policy.to_dict()
+    return result

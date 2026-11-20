@@ -76,6 +76,10 @@ class AlpacaBroker:
                 "pattern_day_trader": a.get("pattern_day_trader"), "multiplier": a.get("multiplier"),
                 "market_open": clock.get("is_open"), "next_open": clock.get("next_open")}
 
+    def is_trading_day(self, day: str) -> bool:
+        """Whether the US market opens on ``day`` (weekends and holidays don't)."""
+        return any(d.get("date") == day for d in (self._call("GET", "/v2/calendar", params={"start": day, "end": day}) or []))
+
     def open_orders(self, symbol: str | None = None) -> list[dict]:
         params = {"status": "open", "nested": "false", "limit": 500}
         if symbol:
