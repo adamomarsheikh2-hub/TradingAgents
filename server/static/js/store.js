@@ -16,6 +16,7 @@ export const state = {
   sample: false,       // focus is the bundled sample run
   selectedAgent: null, // inspector open on this agent
   password: "",
+  llm: null,            // model spend: provider, prices, OpenRouter balance
   error: null,
 };
 
@@ -28,6 +29,12 @@ export function changed() {
 }
 
 export const focusRun = () => state.details[state.focusId] || null;
+
+// The model balance changes slowly; a minute between checks is plenty.
+export async function refreshSpend() {
+  try { state.llm = await api.llm(); } catch { /* keep the last reading */ }
+  changed();
+}
 
 let stopFollowing = null;
 

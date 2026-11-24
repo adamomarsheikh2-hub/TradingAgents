@@ -13,6 +13,7 @@ export const api = {
   run: (id) => json(`/api/runs/${id}`),
   decisions: () => json("/api/decisions"),
   plan: () => json("/api/plan"),
+  llm: () => json("/api/llm"),
   broker: () => json("/api/broker"),
   autopilot: () => json("/api/autopilot"),
   policy: () => json("/api/policy"),

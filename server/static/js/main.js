@@ -1,6 +1,6 @@
 // Boot and routing. Pages live in ./pages and export render(params); to add a
 // page, import it here and give it a route and a nav entry in index.html.
-import { state, subscribe, changed, load, setFocus, loadRun, focusRun } from "./store.js";
+import { state, subscribe, changed, load, setFocus, loadRun, focusRun, refreshSpend } from "./store.js";
 import { AGENT } from "./catalog.js";
 import { esc, clock, plain, clip, compact } from "./format.js";
 import * as overview from "./pages/overview.js";
@@ -69,6 +69,14 @@ function renderTop() {
   const tokens = state.runs.reduce((n, r) => n + (r.stats?.tokens_in || 0) + (r.stats?.tokens_out || 0), 0);
   $("tokens").textContent = compact(tokens);
   $("runs-count").textContent = state.runs.length;
+  const llm = state.llm;
+  const credits = $("credits");
+  if (llm?.tracked && llm.balance != null) {
+    credits.hidden = false;
+    credits.className = `pill dim ${llm.balance < 1 ? "low" : llm.balance < 3 ? "warn" : ""}`;
+    credits.innerHTML = `<span class="muted">credits</span> <b class="mono">$${llm.balance.toFixed(2)}</b>`;
+    credits.title = llm.runs_left != null ? `about ${llm.runs_left} runs left at $${llm.est_run_cost} a run` : "";
+  } else credits.hidden = true;
 
   // The event strip: the focus run's latest moves, newest first.
   const fr = focusRun();
@@ -123,3 +131,5 @@ subscribe(softRender);
 setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false }); if (state.liveId) changed(); }, 1000);
 render();
 load();
+refreshSpend();
+setInterval(refreshSpend, 60000);

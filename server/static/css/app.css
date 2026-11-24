@@ -384,3 +384,14 @@ blockquote { margin: 10px 0 0; padding: 8px 12px; border-left: 2px solid var(--c
 .journal { border-top: 1px dashed var(--line); padding-top: 10px; }
 .sent li.r-sent span { color: var(--pos); } .sent li.r-failed span { color: var(--neg); } .sent li.r-skipped span { color: var(--warn); }
 .sent em { color: var(--dim); font-style: normal; }
+
+/* ------------------------------------------------------------ model spend */
+#credits { text-decoration: none; }
+#credits b { color: var(--pos); }
+#credits.warn b { color: var(--warn); }
+#credits.low { border-color: #ff5c6c66; } #credits.low b { color: var(--neg); }
+.spend-kpis { margin-bottom: 12px; }
+.spend-bar { height: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; margin: 4px 0 6px; }
+.spend-bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--pos), var(--warn)); box-shadow: 0 0 10px #3ddc9755; }
+
+[hidden] { display: none !important; }

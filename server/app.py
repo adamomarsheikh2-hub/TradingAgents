@@ -217,6 +217,14 @@ def broker_status():
         raise HTTPException(502, f"broker: {exc}") from exc
 
 
+@app.get("/api/llm")
+def llm_spend():
+    """Model provider, prices, OpenRouter balance and the estimated cost per run."""
+    from .billing import summary
+
+    return summary(DEFAULT_CONFIG, list(manager.runs.values()))
+
+
 @app.get("/api/policy")
 def policy():
     from execution import load_policy

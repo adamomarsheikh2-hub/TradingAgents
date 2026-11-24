@@ -23,7 +23,7 @@ export function render() {
     { label: "operations", value: num(runs.length) },
     { label: "decisions", value: num(state.decisions.length) },
     { label: "data pulls", value: compact(totals.tools) },
-    { label: "llm calls", value: compact(totals.llm) },
+    { label: state.llm?.balance != null ? "credits left" : "llm calls", value: state.llm?.balance != null ? `$${state.llm.balance.toFixed(2)}` : compact(totals.llm) },
     { label: "tokens", value: compact(totals.tokens) },
     { label: "avg run", value: totals.timed ? duration(totals.time / totals.timed) : "—" },
   ]);

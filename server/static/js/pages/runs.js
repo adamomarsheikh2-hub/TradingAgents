@@ -16,6 +16,7 @@ export function render() {
     { label: "LLM calls", cls: "num", cell: (r) => num(r.stats?.llm_calls) },
     { label: "Data pulls", cls: "num", cell: (r) => num(r.stats?.tool_calls) },
     { label: "Tokens", cls: "num", cell: (r) => (r.stats ? compact((r.stats.tokens_in || 0) + (r.stats.tokens_out || 0)) : "—") },
+    { label: "Est. cost", cls: "num", cell: (r) => { const c = state.llm?.run_costs?.[r.id]; return c != null ? `$${c.toFixed(3)}` : "—"; } },
     { label: "Started", cls: "num", cell: (r) => `<span class="muted">${dateTime(r.created)}</span>` },
   ], state.runs, { href: (r) => `#/runs/${r.id}`, empty: "No runs yet. Launch one with New run." }), { flush: true });
 }

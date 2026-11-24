@@ -14,7 +14,8 @@ export function render() {
   const vendors = Object.entries(c.data_vendors || {}).map(([k, v]) => [k.replace(/_/g, " "), `<span class="mono">${esc(v)}</span>`]);
   const tools = Object.entries(c.tool_vendors || {}).map(([k, v]) => [k, `<span class="mono">${esc(v)}</span>`]);
 
-  return `<div class="cols-2">
+  return `${spendPanel()}
+    <div class="cols-2">
       ${panel("Models", kv([
         ["Provider", `<span class="mono">${esc(c.provider)}</span>`],
         ["Quick model", `<span class="mono">${esc(c.quick_model)}</span> <span class="muted small">analysts, researchers, trader, risk</span>`],
@@ -32,6 +33,33 @@ export function render() {
         ["Your session", state.password ? `<span class="c-pos">password entered</span>` : `<span class="muted">none</span>`],
       ]) + `<p class="muted small">Set APP_PASSWORD in Railway to require a password for launching runs and checks.</p>`)}
     </div>`;
+}
+
+const usd = (v, d = 2) => (v == null ? "—" : `$${Number(v).toFixed(d)}`);
+
+function spendPanel() {
+  const s = state.llm;
+  if (!s) return panel("model spend", `<div class="muted small">Loading…</div>`);
+  if (!s.tracked) return panel("model spend", `<p class="muted">${esc(s.detail || "")} Provider: <span class="mono">${esc(s.provider)}</span>.</p>`);
+  const k = s.key || {};
+  const used = s.total_usage, total = s.total_credits;
+  const pct = total ? Math.min(100, (used / total) * 100) : null;
+  const tone = s.balance == null ? "" : s.balance < 1 ? "c-neg" : s.balance < 3 ? "c-warn" : "c-pos";
+  const priceRows = Object.entries(s.prices || {}).map(([m, p]) =>
+    `<tr><td class="mono">${esc(m)}</td><td class="num">${usd(p.in, 2)}</td><td class="num">${usd(p.out, 2)}</td><td>${m === s.quick_model ? "quick" : ""}${m === s.deep_model ? (m === s.quick_model ? " + deep" : "deep") : ""}</td></tr>`).join("");
+  const body = `
+    <div class="kpis spend-kpis">
+      <div class="kpi"><div class="kpi-label">Balance</div><div class="kpi-value ${tone}">${usd(s.balance)}</div><div class="kpi-sub">${total != null ? `of ${usd(total)} bought` : esc(s.detail || s.credits_error || "")}</div></div>
+      <div class="kpi"><div class="kpi-label">Spent today</div><div class="kpi-value">${usd(k.usage_daily)}</div><div class="kpi-sub">this month ${usd(k.usage_monthly)}</div></div>
+      <div class="kpi"><div class="kpi-label">Per run (est.)</div><div class="kpi-value">${usd(s.est_run_cost, 3)}</div><div class="kpi-sub">from ${esc(s.est_from || "—")}</div></div>
+      <div class="kpi"><div class="kpi-label">Runs left</div><div class="kpi-value">${s.runs_left ?? "—"}</div><div class="kpi-sub">at the estimated cost</div></div>
+    </div>
+    ${pct != null ? `<div class="spend-bar"><span style="width:${pct}%"></span></div><div class="muted small">${usd(used)} used of ${usd(total)} · ${(100 - pct).toFixed(0)}% left</div>` : ""}
+    ${s.key_set === false ? `<div class="alert">${esc(s.detail)}</div>` : ""}
+    ${s.key_error && s.credits_error ? `<div class="alert">OpenRouter refused the key: ${esc(s.key_error)}</div>` : ""}
+    ${priceRows ? `<div class="table-wrap"><table class="grid"><thead><tr><th>Model</th><th class="num">$ / M in</th><th class="num">$ / M out</th><th>Role</th></tr></thead><tbody>${priceRows}</tbody></table></div>` : ""}
+    <p class="muted small">Balance and spend come from OpenRouter (refreshed each minute). Run costs are estimates from each run's tokens and today's prices.</p>`;
+  return panel("model spend · openrouter", body);
 }
 
 function newsCheck() {
