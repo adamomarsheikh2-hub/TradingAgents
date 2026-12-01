@@ -3,53 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TradingAgents Desk</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<title>TradingAgents</title>
+<script>
+  // Theme before first paint, so a light-theme reload never flashes dark.
+  try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
 <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
-<div class="app">
-  <aside class="sidebar">
-    <a class="brand" href="#/overview">
-      <span class="brand-mark">◆</span>
-      <span><b>TRADINGAGENTS</b><em>// desk</em></span>
-    </a>
-    <nav class="nav">
-      <div class="nav-group">Brain</div>
-      <a href="#/overview"><span class="ni">▦</span>Overview</a>
-      <a href="#/graph"><span class="ni">⁘</span>Graph</a>
-      <a href="#/agents"><span class="ni">◎</span>Agent room</a>
-      <div class="nav-group">Trading</div>
-      <a href="#/runs"><span class="ni">≡</span>Runs <span class="count" id="runs-count">0</span></a>
-      <a href="#/decisions"><span class="ni">◆</span>Decisions</a>
-      <a href="#/execution"><span class="ni">⇄</span>Execution</a>
-      <div class="nav-group">System</div>
-      <a href="#/system"><span class="ni">⚙</span>System</a>
-    </nav>
-    <div class="side-foot">
-      <div class="muted small">Research output, not financial advice.</div>
-    </div>
-  </aside>
-
-  <div class="main">
-    <header class="topbar">
-      <button class="icon-btn menu" data-action="toggle-nav" aria-label="Menu">☰</button>
-      <h1 id="page-title">Overview</h1>
-      <div class="top-pills">
-        <span id="engine"></span>
-        <span class="pill dim"><span class="muted">models</span> <b class="mono" id="models">—</b></span>
-        <a class="pill dim" id="credits" href="#/system" hidden></a>
-        <span class="pill dim hide-sm"><span class="muted">tokens</span> <b class="mono" id="tokens">0</b></span>
-        <span class="pill dim mono" id="clock"></span>
-      </div>
-      <button class="btn primary" data-action="open-launch">+ New run</button>
-    </header>
-    <div class="strip" id="strip"></div>
-    <main class="page" id="page"></main>
+<header class="hdr">
+  <div class="hdr-row">
+    <a class="brand" href="#/">TradingAgents</a>
+    <form class="search" data-form="search" autocomplete="off">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.7 11.8a6 6 0 1 1 1.1-1.1l3 3a.8.8 0 0 1-1.1 1.1l-3-3ZM6.5 11a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Z"/></svg>
+      <input name="q" placeholder="Go to ticker" aria-label="Go to ticker" maxlength="16" list="tickers">
+      <kbd>/</kbd>
+      <datalist id="tickers"></datalist>
+    </form>
+    <div class="hdr-meta" id="hdr-meta"></div>
+    <button class="icon-btn" data-action="theme" aria-label="Switch theme" title="Switch light / dark">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM8 3v10a5 5 0 0 0 0-10Z"/></svg>
+    </button>
+    <button class="btn primary" data-action="open-launch">New run</button>
   </div>
-</div>
+  <nav class="tabs" id="tabs">
+    <a href="#/">Dashboard</a>
+    <a href="#/trading">Trading</a>
+    <a href="#/decisions">Decisions</a>
+    <a href="#/runs">Runs <span class="count" id="runs-count"></span></a>
+    <a href="#/agents">Agents</a>
+    <a href="#/system">System</a>
+  </nav>
+</header>
+<main class="page" id="page"></main>
 <div id="overlay"></div>
 <script type="module" src="/static/js/main.js"></script>
 </body>

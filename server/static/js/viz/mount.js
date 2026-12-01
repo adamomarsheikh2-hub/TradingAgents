@@ -1,44 +1,48 @@
-// Pages mark where a visual goes with <div data-viz="graph|sphere|candles">.
-// After each render this finds them and moves the live canvas in, so a graph
-// keeps its layout and a sphere keeps turning while the page re-renders.
-import { state, changed } from "../store.js";
-import { api } from "../api.js";
-import { Graph } from "./graph.js";
-import { Sphere } from "./sphere.js";
-import { CandleChart } from "./candles.js";
-import { buildGraph } from "./graph-data.js";
+// Pages mark where a chart goes with <div class="chart" data-viz="price|equity">.
+// After each render this moves the live canvas into it, so hover state and
+// size survive a re-render, then hands it the data.
+import { desk, prices } from "../desk.js";
+import { PriceChart } from "./chart.js";
 
 const live = new Map();
-const prices = new Map();   // ticker -> bars | "loading" | {error}
+export const RANGES = { "1M": 22, "3M": 64, "6M": 128, "1Y": 252 };
 
-export function pricesFor(ticker) {
-  const got = prices.get(ticker);
-  if (got === undefined) {
-    prices.set(ticker, "loading");
-    api.prices(ticker).then((bars) => prices.set(ticker, bars))
-      .catch((err) => prices.set(ticker, { error: err.message }))
-      .finally(changed);
-    return null;
-  }
-  return Array.isArray(got) ? got : null;
-}
-export const priceError = (ticker) => prices.get(ticker)?.error || null;
-
-export function mountViz(root, { onPickAgent } = {}) {
+export function mountViz(root) {
   for (const el of root.querySelectorAll("[data-viz]")) {
-    const kind = el.dataset.viz, key = `${kind}:${el.dataset.key || ""}`;
-    let viz = live.get(key);
-    if (!viz) {
-      viz = kind === "graph" ? new Graph(el, { onPick: (n) => n.agent && onPickAgent?.(n.agent) })
-        : kind === "sphere" ? new Sphere(el) : new CandleChart(el);
-      live.set(key, viz);
-    } else viz.attach(el);
-    if (kind === "graph") viz.setData(buildGraph());
-    else if (kind === "sphere") viz.setData({ stats: JSON.parse(el.dataset.stats || "[]") });
-    else {
-      const bars = pricesFor(el.dataset.ticker);
-      viz.empty = priceError(el.dataset.ticker) ? "no price data for this symbol" : "loading prices…";
-      viz.setData({ bars: bars || [], decisionDate: el.dataset.date, levels: JSON.parse(el.dataset.levels || "{}"), rating: el.dataset.rating });
+    const key = `${el.dataset.viz}:${el.dataset.key || ""}`;
+    let chart = live.get(key);
+    if (!chart) { chart = new PriceChart(el); live.set(key, chart); } else chart.attach(el);
+    if (el.dataset.viz === "equity") {
+      const s = Array.isArray(desk.equity) ? desk.equity.map((p) => ({ d: p.d, c: p.equity })) : [];
+      chart.setData(s, { mode: "line", money: true });
+      continue;
     }
+    const bars = prices(el.dataset.ticker);
+    const all = Array.isArray(bars) ? bars.filter((b) => b.c != null) : [];
+    let shown = all.slice(-(RANGES[el.dataset.range] || 128));
+    // Keep the decision day in view even on a short range.
+    const d = el.dataset.date;
+    if (d && shown.length && shown[0].d > d) {
+      const i = all.findIndex((b) => b.d >= d);
+      if (i >= 0) shown = all.slice(Math.max(0, i - 10));
+    }
+    chart.setData(shown, { mode: el.dataset.mode, levels: JSON.parse(el.dataset.levels || "{}"), decision: d, rating: el.dataset.rating });
   }
+}
+
+// The text to show over an empty price chart, or "" once it has data.
+export function chartMessage(ticker) {
+  const got = desk.prices[ticker];
+  if (got === undefined || got === "loading") return "Loading prices…";
+  if (!Array.isArray(got)) return "No price data for this symbol.";
+  return got.length < 2 ? "Not enough price history." : "";
+}
+
+const attr = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;");
+// The markup for a price chart; the canvas is moved in by mountViz.
+export function priceChart({ key, ticker, range = "6M", mode = "candle", levels = {}, date = "", rating = "", cls = "" }) {
+  const msg = chartMessage(ticker);
+  return `<div class="chart ${cls}" data-viz="price" data-key="${attr(key)}" data-ticker="${attr(ticker)}" data-range="${attr(range)}"
+    data-mode="${attr(mode)}" data-levels='${attr(JSON.stringify(levels))}' data-date="${attr(date)}" data-rating="${attr(rating)}">
+    ${msg ? `<div class="chart-msg">${attr(msg)}</div>` : ""}</div>`;
 }

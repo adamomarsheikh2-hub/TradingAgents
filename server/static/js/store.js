@@ -11,14 +11,27 @@ export const state = {
   runs: [],            // summaries, newest first
   decisions: [],
   details: {},         // id -> run with events
-  focusId: null,       // run shown on the overview and agent room
+  focusId: null,       // run shown on the agents page
   liveId: null,        // run in progress, if any
   sample: false,       // focus is the bundled sample run
   selectedAgent: null, // inspector open on this agent
   password: "",
   llm: null,            // model spend: provider, prices, OpenRouter balance
   error: null,
+  inspectRun: null,     // run the agent drawer reads, when not the focus run
+  chartRange: pref("chartRange", "6M"),
+  chartMode: pref("chartMode", "candle"),
+  decisionFilter: { side: "all", q: "" },
 };
+
+// Small view preferences survive a reload; storage may be unavailable.
+function pref(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+}
+export function setPref(key, value) {
+  state[key] = value;
+  try { localStorage.setItem(key, value); } catch { /* fine without it */ }
+}
 
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 // Many events can land in one frame; render once per frame.

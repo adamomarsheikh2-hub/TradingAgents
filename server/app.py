@@ -217,6 +217,37 @@ def broker_status():
         raise HTTPException(502, f"broker: {exc}") from exc
 
 
+@app.get("/api/equity")
+def equity(period: str = "3M"):
+    """Daily account equity, when the broker keeps a history (Alpaca does)."""
+    from execution import load_policy
+
+    broker = _broker(load_policy())
+    if not hasattr(broker, "history"):
+        return []
+    try:
+        return broker.history(period if period in ("1M", "3M", "6M", "1A") else "3M")
+    except Exception as exc:
+        raise HTTPException(502, f"broker: {exc}") from exc
+
+
+@app.get("/api/quotes")
+def quotes(tickers: str, days: int = 90):
+    """Recent daily closes for several tickers at once: the watchlist and sparklines."""
+    from tradingagents.dataflows.config import run_config
+    from tradingagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
+
+    out = {}
+    with run_config(DEFAULT_CONFIG.copy()):
+        for t in [t.strip().upper() for t in tickers.split(",") if t.strip()][:40]:
+            try:
+                df = load_ohlcv(t, date.today().isoformat()).tail(max(2, min(days, 400)))
+                out[t] = [{"d": str(r["Date"])[:10], "c": round(float(r["Close"]), 4)} for _, r in df.iterrows() if r["Close"] == r["Close"]]
+            except Exception:   # one bad symbol must not blank the rest
+                out[t] = []
+    return out
+
+
 @app.get("/api/llm")
 def llm_spend():
     """Model provider, prices, OpenRouter balance and the estimated cost per run."""

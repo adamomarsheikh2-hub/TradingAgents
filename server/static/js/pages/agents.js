@@ -1,85 +1,65 @@
-// Agent room: the work floor. Every agent has a desk in its team's zone; the
-// desk shows what it is doing now and what is on its screen. Click to inspect.
+// Agents: who is doing what in a run, stage by stage, plus the latest activity.
+// Click an agent for its role, findings and tool calls.
 import { state, focusRun, agentsOf, startOf, endOf } from "../store.js";
-import { TEAMS, AGENTS } from "../catalog.js";
+import { TEAMS, AGENTS, AGENT } from "../catalog.js";
 import { esc, num, compact, duration, clock, plain, clip } from "../format.js";
-import { status, empty } from "../ui.js";
+import { panel, pageHead, stats, status, table, empty } from "../ui.js";
 
-export const title = "Agent room";
+export const title = "Agents";
 
 export function render() {
   const run = focusRun();
-  if (!run) return empty("No run to show. Launch one with New run.");
-  const agents = agentsOf(run);
-  const list = Object.values(agents);
+  if (!run) return pageHead("Agents") + empty("No run to show. Start one with New run.");
   const s = run.stats || {};
-  const handoffs = list.filter((a) => a.status === "done").length;
-  const tools = list.reduce((n, a) => n + a.tools.length, 0);
+  const list = Object.values(agentsOf(run));
   const elapsed = (run.status === "running" ? Date.now() / 1000 : endOf(run)) - startOf(run);
-
   const options = [...(state.sample ? [{ id: run.id, ticker: run.ticker, trade_date: run.trade_date, sample: true }] : []), ...state.runs]
-    .map((r) => `<option value="${esc(r.id)}" ${r.id === run.id ? "selected" : ""}>${esc(r.ticker)} · ${esc(r.trade_date)}${r.sample ? " (sample)" : ""}${r.status === "running" ? " · LIVE" : ""}</option>`).join("");
+    .map((r) => `<option value="${esc(r.id)}" ${r.id === run.id ? "selected" : ""}>${esc(r.ticker)} · ${esc(r.trade_date)}${r.sample ? " (sample)" : ""}${r.status === "running" ? " · running" : ""}</option>`).join("");
 
-  const strip = `<div class="floor-stats">
-    <div><span>Run</span><select data-action="focus-run" class="select">${options}</select></div>
-    <div><span>Status</span>${status(run.status)}</div>
-    <div><span>Elapsed</span><b class="mono">${duration(elapsed)}</b></div>
-    <div><span>Hand-offs</span><b class="mono">${handoffs}</b></div>
-    <div><span>Data pulls</span><b class="mono">${num(tools)}</b></div>
-    <div><span>LLM calls</span><b class="mono">${num(s.llm_calls)}</b></div>
-    <div><span>Tokens</span><b class="mono">${compact((s.tokens_in || 0) + (s.tokens_out || 0))}</b></div>
-  </div>`;
-
-  const zones = TEAMS.map((team) => {
-    const desks = AGENTS.filter((a) => a.team === team.key).map((a) => desk(agents[a.name])).join("");
-    return `<section class="zone zone-${team.key}">
-      <header class="zone-head"><h3>${esc(team.name)}</h3><span>${esc(team.blurb)}</span></header>
-      <div class="desks">${desks}</div>
-    </section>`;
-  }).join("");
-
-  const legend = `<div class="floor-legend">
-    <span><i class="lg working"></i>desk lit in its colour: working</span>
-    <span><i class="lg done"></i>green tick: reported</span>
-    <span><i class="lg idle"></i>dim: waiting for its turn</span>
-    <span><i class="lg error"></i>red: stuck or failed</span>
-    <span class="muted">Click a desk to see what the agent is doing and why.</span>
-  </div>`;
-
-  return `${strip}<div class="floor">${zones}</div>${legend}`;
+  return `${pageHead("Agents", "Thirteen agents in five stages. Analysts gather evidence, researchers debate it, the trader proposes, risk challenges, the portfolio manager decides.",
+      `<select class="select" data-action="focus-run" aria-label="Run">${options}</select>`)}
+    ${stats([
+      { k: "Run", v: `${esc(run.ticker)} <span class="muted small">${esc(run.trade_date)}</span>`, s: status(run.status) },
+      { k: "Elapsed", v: duration(elapsed) },
+      { k: "Agents done", v: `${list.filter((a) => a.status === "done").length} / ${list.filter((a) => a.status !== "off").length}` },
+      { k: "Data pulls", v: num(s.tool_calls ?? list.reduce((n, a) => n + a.tools.length, 0)) },
+      { k: "LLM calls", v: num(s.llm_calls) },
+      { k: "Tokens", v: compact((s.tokens_in || 0) + (s.tokens_out || 0)) },
+    ])}
+    <div class="grid cols-main">
+      ${panel("Pipeline", agentTable(run), { flush: true, aside: "Click an agent for details" })}
+      ${panel("Latest activity", activity(run), { flush: true })}
+    </div>`;
 }
 
-function desk(a) {
-  const screen = screenLines(a);
-  const time = a.started ? duration((a.ended || Date.now() / 1000) - a.started) : "—";
-  const now = a.status === "working"
-    ? clip(plain(a.lastText) || "On station", 90)
-    : a.status === "done" ? "Report filed" : a.status === "error" ? "Stuck" : a.status === "off" ? "Not on this run" : "Waiting for its turn";
-  return `<button class="desk d-${a.status} ${state.selectedAgent === a.name ? "selected" : ""}" style="--c:${a.color}" data-action="inspect" data-agent="${esc(a.name)}">
-    <div class="desk-top">
-      <span class="code">${esc(a.code)}</span>
-      <span class="desk-name">${esc(a.name)}</span>
-      <span class="dot s-${a.status}" title="${esc(a.status)}"></span>
-    </div>
-    <div class="desk-now">${esc(now)}</div>
-    <div class="screen">${screen}</div>
-    <div class="desk-foot"><span>${a.tools.length} pulls</span><span>${time}</span></div>
-  </button>`;
+export function agentTable(run, { compact = false } = {}) {
+  const agents = agentsOf(run);
+  const rows = TEAMS.flatMap((team) => [{ group: team.name }, ...AGENTS.filter((a) => a.team === team.key).map((a) => agents[a.name])]);
+  return table([
+    { label: "Agent", cell: (a) => `<span class="sym">${esc(a.name)}</span>` },
+    { label: "Status", cell: (a) => status(a.status) },
+    { label: "Time", cls: "r", cell: (a) => (a.started ? duration((a.ended || Date.now() / 1000) - a.started) : "—") },
+    { label: "Pulls", cls: "r", cell: (a) => (a.tools.length ? String(a.tools.length) : "—") },
+    ...(compact ? [] : [{ label: "Now", cls: "wrap", cell: (a) => `<span class="muted">${esc(now(a))}</span>` }]),
+  ], rows, { attrs: (a) => `class="link" data-action="inspect" data-agent="${esc(a.name)}"` });
 }
 
-// The desk's monitor: latest tool calls, else the start of its report.
-function screenLines(a) {
-  if (a.tools.length) {
-    return a.tools.slice(-3).map((t) => `<div class="scr-line"><span class="scr-t">${clock(t.t)}</span>${esc(t.tool)}</div>`).join("");
+function now(a) {
+  if (a.status === "working") return clip(plain(a.lastText) || "Working", 90);
+  if (a.status === "done") {
+    const out = Object.values(a.outputs).find((v) => typeof v === "string" && v.trim());
+    return out ? clip(plain(out), 90) : "Finished";
   }
-  const out = Object.values(a.outputs).find((v) => typeof v === "string" && v.trim());
-  if (out) return `<div class="scr-text">${esc(clip(plain(out), 150))}</div>`;
-  if (a.messages.length) return `<div class="scr-text">${esc(clip(plain(a.messages[a.messages.length - 1].text), 150))}</div>`;
-  if (a.status === "done") return `<div class="scr-idle done">✓ complete</div>`;
-  return `<div class="scr-idle">— no signal —</div>`;
+  return a.status === "error" ? "Failed" : a.status === "off" ? "Not part of this run" : "Waiting for its turn";
 }
 
-export function onAction(action, el) {
-  if (action === "inspect") return { inspect: el.dataset.agent };
-  return null;
+function activity(run) {
+  const evs = (run.events || []).filter((e) => ["tool_call", "agent_done", "agent_working", "decision", "run_failed", "agent_error"].includes(e.type)).slice(-24).reverse();
+  if (!evs.length) return empty("No activity yet.");
+  return `<ul class="feed">${evs.map((e) => {
+    const who = AGENT[e.agent]?.name || "System";
+    const what = e.type === "tool_call" ? `called ${esc(e.tool)}` : e.type === "agent_done" ? "finished"
+      : e.type === "agent_working" ? "started" : e.type === "decision" ? `decided <b>${esc(e.rating)}</b>` : `<span class="neg">${esc(clip(plain(e.error || "failed"), 80))}</span>`;
+    return `<li><time>${clock(e.t)}</time><span><b>${esc(who)}</b> ${what}</span></li>`;
+  }).join("")}</ul>`;
 }

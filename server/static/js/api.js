@@ -17,7 +17,9 @@ export const api = {
   broker: () => json("/api/broker"),
   autopilot: () => json("/api/autopilot"),
   policy: () => json("/api/policy"),
-  prices: (ticker) => json(`/api/prices?ticker=${encodeURIComponent(ticker)}&days=160`),
+  prices: (ticker) => json(`/api/prices?ticker=${encodeURIComponent(ticker)}&days=400`),
+  quotes: (tickers) => json(`/api/quotes?tickers=${encodeURIComponent(tickers.join(","))}&days=90`),
+  equity: () => json("/api/equity?period=3M"),
   sample: () => json("/static/demo-run.json"),
   start: (body, password) => json("/api/runs", {
     method: "POST",

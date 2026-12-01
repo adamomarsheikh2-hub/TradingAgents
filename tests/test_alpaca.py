@@ -216,3 +216,20 @@ def test_execute_plan_runs_in_order_skips_duplicates_and_survives_a_failure(alpa
     ]}
     res = {r["symbol"]: r["status"] for r in execute_plan(broker, plan)}
     assert res == {"OLD": "skipped", "GONE": "sent", "AMD": "skipped", "NVDA": "sent"}
+
+
+@pytest.mark.unit
+def test_status_lists_positions_and_flattened_order_legs(alpaca):
+    fake, broker = alpaca
+    fake.hold("NVDA", 47, 211.0, 215.0)
+    fake.positions["MSFT"] = {"symbol": "MSFT", "qty": "-36", "avg_entry_price": "466", "current_price": "460",
+                              "market_value": "-16560", "unrealized_pl": "216", "unrealized_plpc": "0.0129", "side": "short"}
+    fake.orders["b"] = {"id": "b", "symbol": "AMD", "side": "buy", "type": "limit", "qty": "5", "limit_price": "460",
+                        "client_order_id": "ta-AMD-1", "status": "new",
+                        "legs": [{"symbol": "AMD", "side": "sell", "type": "stop", "qty": "5", "stop_price": "440"}]}
+    s = broker.status()
+    pos = {p["symbol"]: p for p in s["positions"]}
+    assert pos["MSFT"]["side"] == "short" and pos["MSFT"]["qty"] == 36 and pos["MSFT"]["value"] == 16560
+    assert pos["NVDA"]["side"] == "long" and pos["NVDA"]["price"] == 215
+    legs = [(o["symbol"], o["type"], o["entry"], o["limit"], o["stop"]) for o in s["orders"]]
+    assert ("AMD", "limit", True, 460, None) in legs and ("AMD", "stop", False, None, 440) in legs

@@ -96,7 +96,35 @@ class AlpacaBroker:
         return {"broker": "alpaca-paper", "account_status": a.get("status"), "equity": _f(a.get("equity")),
                 "buying_power": _f(a.get("buying_power")), "trading_blocked": a.get("trading_blocked"),
                 "pattern_day_trader": a.get("pattern_day_trader"), "multiplier": a.get("multiplier"),
-                "market_open": clock.get("is_open"), "next_open": clock.get("next_open")}
+                "market_open": clock.get("is_open"), "next_open": clock.get("next_open"),
+                "last_equity": _f(a.get("last_equity")), "positions": self.positions(), "orders": self.orders()}
+
+    def positions(self) -> list[dict]:
+        """Open positions as the dashboard shows them."""
+        out = []
+        for p in self._call("GET", "/v2/positions") or []:
+            out.append({"symbol": p["symbol"], "side": _side(p), "qty": abs(_f(p.get("qty"))),
+                        "avg": _f(p.get("avg_entry_price")), "price": _f(p.get("current_price")),
+                        "value": abs(_f(p.get("market_value"))), "pl": _f(p.get("unrealized_pl")),
+                        "pl_pct": _f(p.get("unrealized_plpc")) * 100, "day_pct": _f(p.get("change_today")) * 100})
+        return out
+
+    def orders(self) -> list[dict]:
+        """Open orders, with the legs of a bracket flattened out."""
+        out = []
+        for o in self._call("GET", "/v2/orders", params={"status": "open", "nested": "true", "limit": 200}) or []:
+            for leg in [o, *(o.get("legs") or [])]:
+                out.append({"symbol": leg.get("symbol"), "side": leg.get("side"), "type": leg.get("type"),
+                            "qty": _f(leg.get("qty")), "limit": _f(leg.get("limit_price")) or None,
+                            "stop": _f(leg.get("stop_price")) or None, "status": leg.get("status"),
+                            "created": leg.get("created_at"), "entry": is_entry(leg)})
+        return out
+
+    def history(self, period: str = "3M") -> list[dict]:
+        """Daily equity from Alpaca's portfolio history."""
+        h = self._call("GET", "/v2/account/portfolio/history", params={"period": period, "timeframe": "1D"}) or {}
+        return [{"d": datetime.fromtimestamp(t, MARKET_TZ).date().isoformat(), "equity": e}
+                for t, e in zip(h.get("timestamp") or [], h.get("equity") or [], strict=False) if e is not None]
 
     def is_trading_day(self, day: str) -> bool:
         """Whether the US market opens on ``day`` (weekends and holidays don't)."""

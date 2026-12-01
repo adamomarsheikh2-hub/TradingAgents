@@ -87,15 +87,21 @@ export function levels(textIn) {
   return { entry, stop, tp, rr: rewardRisk(entry, stop, tp) };
 }
 
-const mid = (v) => {
-  if (!v) return null;
-  const parts = String(v).split("–").map(Number);
-  return parts.length === 2 ? (parts[0] + parts[1]) / 2 : parts[0];
-};
 // Reward-to-risk from the levels, when all three are stated.
 export function rewardRisk(entry, stop, tp) {
   const e = mid(entry), s = mid(stop), t = mid(tp);
   if (!e || !s || !t || e === s) return null;
   return Math.abs(t - e) / Math.abs(e - s);
 }
+export const usd = (v, d = 2) => (v == null || Number.isNaN(+v) ? "—" : `${v < 0 ? "-" : ""}$${Math.abs(+v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`);
+export const price = (v) => (v == null ? "—" : (+v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+export const pct = (v, d = 2) => (v == null || !Number.isFinite(+v) ? "—" : `${v > 0 ? "+" : ""}${(+v).toFixed(d)}%`);
+export const tone = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
+export const isoTime = (iso) => String(iso || "").slice(5, 16).replace("T", " ");
+export const mid = (v) => {
+  if (!v) return null;
+  const parts = String(v).split("–").map(Number);
+  return parts.length === 2 ? (parts[0] + parts[1]) / 2 : parts[0];
+};
+
 export const money = (v) => (v ? (String(v).includes("–") ? "$" + String(v).replace("–", "–$") : `$${v}`) : "—");

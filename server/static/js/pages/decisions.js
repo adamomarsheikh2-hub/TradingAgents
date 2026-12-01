@@ -1,40 +1,47 @@
-// Decisions: every final call with its levels, newest first.
+// Decisions: every final call, filterable, with its levels and how the price
+// has moved since (green when it moved the way the call said).
 import { state } from "../store.js";
-import { RATINGS, RATING_TONE } from "../catalog.js";
-import { esc, levels, money, dateTime, num } from "../format.js";
-import { panel, kpi, rating, table, bars } from "../ui.js";
+import { quotes, lastOf, closeOn } from "../desk.js";
+import { esc, levels, money, dateTime } from "../format.js";
+import { panel, pageHead, rating, ratingTone, seg, table, mix } from "../ui.js";
+import { moveSince } from "./ticker.js";
 
 export const title = "Decisions";
 
+const SIDE = { all: () => true, bull: (t) => t === "pos", bear: (t) => t === "neg", flat: (t) => t === "flat" };
+
 export function render() {
-  const rows = state.decisions.map((d) => ({ ...d, lv: levels(d.decision) }));
-  const bullish = rows.filter((r) => ["BUY", "OVERWEIGHT"].includes(String(r.rating).toUpperCase())).length;
-  const bearish = rows.filter((r) => ["SELL", "UNDERWEIGHT"].includes(String(r.rating).toUpperCase())).length;
-  const rrs = rows.map((r) => r.lv.rr).filter(Boolean);
-  const avgRR = rrs.length ? rrs.reduce((a, b) => a + b, 0) / rrs.length : null;
+  const all = state.decisions;
+  quotes([...new Set(all.map((d) => String(d.ticker).toUpperCase()))]);
+  const f = state.decisionFilter;
+  const q = f.q.trim().toUpperCase();
+  const rows = all.filter((d) => SIDE[f.side](ratingTone(d.rating)) && (!q || String(d.ticker).toUpperCase().includes(q)))
+    .map((d) => ({ ...d, T: String(d.ticker).toUpperCase(), lv: levels(d.decision) }));
+  const n = (t) => all.filter((d) => ratingTone(d.rating) === t).length;
 
-  const counts = Object.fromEntries(RATINGS.map((r) => [r, 0]));
-  rows.forEach((r) => { const R = String(r.rating || "").toUpperCase(); if (R in counts) counts[R] += 1; });
+  const toolbar = `<div class="toolbar">
+    ${seg("decision-side", [["all", "All"], ["bull", "Bullish"], ["bear", "Bearish"], ["flat", "Neutral"]], f.side)}
+    <input class="input" id="decision-q" data-input="decision-q" placeholder="Filter by symbol" value="${esc(f.q)}" style="width:180px">
+    <span class="grow"></span><span class="note">${rows.length} of ${all.length}</span>
+  </div>`;
 
-  return `<div class="kpis">
-      ${kpi("Decisions", num(rows.length))}
-      ${kpi("Bullish", num(bullish), "Buy / Overweight", "c-pos")}
-      ${kpi("Bearish", num(bearish), "Sell / Underweight", "c-neg")}
-      ${kpi("Neutral", num(rows.length - bullish - bearish), "Hold / Review", "c-warn")}
-      ${kpi("Avg reward : risk", avgRR ? avgRR.toFixed(2) : "—", `${rrs.length} with full levels`)}
-    </div>
-    <div class="cols-2-1">
-      ${panel("Decision book", table([
-        { label: "Decided", cell: (r) => `<span class="muted">${dateTime(r.decided)}</span>` },
-        { label: "Ticker", cell: (r) => `<b class="mono">${esc(r.ticker)}</b>` },
-        { label: "Trade date", cell: (r) => `<span class="mono">${esc(r.trade_date)}</span>` },
-        { label: "Rating", cell: (r) => rating(r.rating) },
-        { label: "Entry", cls: "num", cell: (r) => `<span class="c-entry">${money(r.lv.entry)}</span>` },
-        { label: "Stop", cls: "num", cell: (r) => `<span class="c-stop">${money(r.lv.stop)}</span>` },
-        { label: "Take profit", cls: "num", cell: (r) => `<span class="c-tp">${money(r.lv.tp)}</span>` },
-        { label: "R:R", cls: "num", cell: (r) => (r.lv.rr ? r.lv.rr.toFixed(2) : "—") },
-      ], rows, { href: (r) => `#/runs/${r.id}`, empty: "No decisions yet." }), { flush: true })}
-      ${panel("Rating mix", bars(RATINGS.map((r) => ({ label: r, value: counts[r], tone: RATING_TONE[r] }))))}
-    </div>
-    <p class="muted small">Levels are read from the Portfolio Manager's text; "—" means the decision did not state one. Research output, not financial advice.</p>`;
+  return `${pageHead("Decisions", "Every final call from the Portfolio Manager, newest first.")}
+    ${panel("Rating mix", mix([
+      { label: "Bullish", value: n("pos"), color: "var(--pos)" },
+      { label: "Neutral", value: n("flat"), color: "var(--muted)" },
+      { label: "Bearish", value: n("neg"), color: "var(--neg)" },
+    ]))}
+    <div class="mt">${toolbar}</div>
+    ${panel("", table([
+      { label: "Decided", cell: (r) => `<span class="muted">${dateTime(r.decided)}</span>` },
+      { label: "Symbol", cell: (r) => `<span class="sym">${esc(r.T)}</span>` },
+      { label: "Trade date", cell: (r) => esc(r.trade_date) },
+      { label: "Rating", cell: (r) => rating(r.rating) },
+      { label: "Entry", cls: "r", cell: (r) => money(r.lv.entry) },
+      { label: "Stop", cls: "r", cell: (r) => money(r.lv.stop) },
+      { label: "Target", cls: "r", cell: (r) => money(r.lv.tp) },
+      { label: "R:R", cls: "r", cell: (r) => (r.lv.rr ? r.lv.rr.toFixed(2) : "—") },
+      { label: "Move since", cls: "r", cell: (r) => moveSince(r, closeOn(r.T, r.trade_date), lastOf(r.T).last) },
+    ], rows, { href: (r) => `#/runs/${r.id}`, empty: "No decisions match." }), { flush: true })}
+    <p class="note mt">Levels are read from the decision text; "—" means it did not state one. Move since compares the trade-date close with the latest close. Research output, not financial advice.</p>`;
 }
