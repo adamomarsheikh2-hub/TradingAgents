@@ -92,7 +92,7 @@ def test_overweight_trades_at_half_size():
 @pytest.mark.parametrize("rating", ["HOLD", "UNDERWEIGHT", "SELL", "REVIEW"])
 def test_non_bullish_calls_sit_out(rating):
     a = evaluate_entry(decision(rating=rating), mkt(), account(), P)
-    assert a.kind == "SIT_OUT" and "bullish rating" in failed(a)
+    assert a.kind == "SIT_OUT" and "tradeable rating" in failed(a)
 
 
 @pytest.mark.unit

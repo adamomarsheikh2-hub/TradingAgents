@@ -52,6 +52,11 @@ _RATING_LINE_RE = re.compile(
 # A line presenting the scale rather than a decision ("Rating Scale: Buy, ...").
 _RATING_SCALE_RE = re.compile(r"rating\s*(scale|options|legend)", re.IGNORECASE)
 
+# The rating alone as the opening line, label left off ("**Underweight**"): the
+# decision is asked to open with its rating, so a line that is nothing but one
+# rating word is the call.
+_BARE_RATING_RE = re.compile(r"[\s*_#>-]*(?P<value>buy|overweight|hold|underweight|sell)[\s*_.!]*", re.IGNORECASE)
+
 def extract_rating(text: str) -> str | None:
     """Extract a 5-tier rating from its label, or ``None`` if there is none.
 
@@ -90,7 +95,10 @@ def extract_rating(text: str) -> str | None:
     # one the text argues against ("not a Sell"), and reading it reports a
     # direction nobody decided.
     found = own or labels
-    return found[0] if found and len(set(found)) == 1 else None
+    if found:
+        return found[0] if len(set(found)) == 1 else None
+    bare = _BARE_RATING_RE.fullmatch(first) if first else None
+    return bare.group("value").capitalize() if bare else None
 
 
 def parse_rating(text: str, default: str = RATING_REVIEW) -> str:

@@ -98,3 +98,26 @@ def complete(levels: Levels, price: float, atr_value: float | None, policy) -> L
         target, filled = entry + policy.fallback_target_rr * (entry - stop), True
     source = levels.source if not filled else ("fallback" if levels == Levels() else "mixed")
     return Levels(entry, stop, target, source)
+
+
+def levels_for(text: str, direction: str, price: float, atr_value: float | None, policy) -> tuple[Levels, bool]:
+    """Entry, stop and target for a long or a short, and whether the entry was stated.
+
+    A long uses what the decision states, completed from ATR. A bearish
+    decision's prose often describes levels for someone holding the stock, so
+    a short uses them only when they read as a short (stop above the entry,
+    target below); otherwise it falls back to ATR from the current price.
+    """
+    parsed = parse_levels(text)
+    if direction == "long":
+        lv = complete(parsed, price, atr_value, policy)
+        return lv, parsed.entry is not None
+    e, s, t = parsed.entry, parsed.stop, parsed.target
+    if e and s and s > e and (t is None or t < e):
+        if t is None:
+            t = e - policy.fallback_target_rr * (s - e)
+        return Levels(e, s, t, "decision"), True
+    if not atr_value:
+        return Levels(price, None, None, "fallback"), False
+    stop = price + policy.fallback_stop_atr * atr_value
+    return Levels(price, stop, price - policy.fallback_target_rr * (stop - price), "fallback"), False

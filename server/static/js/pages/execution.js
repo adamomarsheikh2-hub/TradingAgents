@@ -62,7 +62,7 @@ function action(a) {
   const tone = TONE[a.kind] || "muted";
   const o = a.order;
   const order = o ? `<div class="order-line mono">${o.type === "bracket"
-    ? `BUY ${o.qty} ${esc(o.symbol)} · limit ${o.entry.price} · stop ${o.stop_loss} · tp ${o.take_profit} · risk $${num(o.risk)} · value $${num(o.value)} · ${esc(o.entry.time_in_force)}`
+    ? `${o.side === "sell" ? "SHORT" : "BUY"} ${o.qty} ${esc(o.symbol)} · limit ${o.entry.price} · stop ${o.stop_loss} · tp ${o.take_profit} · risk $${num(o.risk)} · value $${num(o.value)} · ${esc(o.entry.time_in_force)}`
     : esc(Object.entries(o).map(([k, v]) => `${k} ${v}`).join(" · "))}</div>` : "";
   const checks = a.checks.length > 1 ? `<details class="checks-list"><summary>${a.checks.filter((c) => c.ok).length}/${a.checks.length} rules passed</summary>
       <ul>${a.checks.map((c) => `<li class="${c.ok ? "ok" : "no"}"><span>${c.ok ? "✓" : "✕"}</span><b>${esc(c.rule)}</b><em>${esc(c.detail)}</em></li>`).join("")}</ul>

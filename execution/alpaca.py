@@ -13,12 +13,14 @@ import json
 import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 
 from .models import Account, Position
 
 PAPER_URL = "https://paper-api.alpaca.markets"
+MARKET_TZ = ZoneInfo("America/New_York")
 PREFIX = "ta-"   # client order ids this system placed
 
 
@@ -28,6 +30,26 @@ class AlpacaError(RuntimeError):
 
 def _f(v) -> float:
     return float(v) if v not in (None, "") else 0.0
+
+
+def _side(position: dict) -> str:
+    """long or short: Alpaca reports a short with side "short" and a negative qty."""
+    if position.get("side") in ("long", "short"):
+        return position["side"]
+    return "short" if _f(position.get("qty")) < 0 else "long"
+
+
+def _best(previous, current: float, side: str) -> float:
+    """The best price since entry: the highest for a long, the lowest for a short."""
+    if not previous:
+        return current
+    return max(previous, current) if side == "long" else min(previous, current)
+
+
+def is_entry(order: dict) -> bool:
+    """An entry this system placed (closing orders carry "-x" in their id)."""
+    cid = str(order.get("client_order_id", ""))
+    return cid.startswith(PREFIX) and "-x" not in cid
 
 
 class AlpacaBroker:
@@ -94,20 +116,42 @@ class AlpacaBroker:
         positions = []
         for p in held:
             sym, meta = p["symbol"], s["positions"].get(p["symbol"], {})
+            side = _side(p)
             avg = _f(p.get("avg_entry_price"))
-            stop = self._live_stop(sym) or meta.get("stop") or avg * 0.9
+            stop = self._live_stop(sym, side) or meta.get("stop") or avg * (0.9 if side == "long" else 1.1)
             positions.append(Position(
-                ticker=sym, qty=_f(p.get("qty")), avg_price=avg, stop=stop, target=meta.get("target"),
+                ticker=sym, qty=abs(_f(p.get("qty"))), avg_price=avg, stop=stop, target=meta.get("target"),
                 initial_stop=meta.get("initial_stop", stop), opened=meta.get("opened", date.today().isoformat()),
-                high=max(meta.get("high", 0.0), _f(p.get("current_price"))), scaled_out=meta.get("scaled_out", False),
-                last_analysis=meta.get("last_analysis"), last_analysis_price=meta.get("last_analysis_price")))
+                high=_best(meta.get("high"), _f(p.get("current_price")), side), scaled_out=meta.get("scaled_out", False),
+                last_analysis=meta.get("last_analysis"), last_analysis_price=meta.get("last_analysis_price"), side=side))
         return Account(equity=equity, cash=_f(a.get("cash")), buying_power=_f(a.get("buying_power")),
                        peak_equity=max(s.get("peak_equity") or equity, equity), day_start_equity=_f(a.get("last_equity")) or equity,
                        positions=positions, recent_r=s["recent_r"], halted=s["halted"])
 
-    def _live_stop(self, symbol: str) -> float | None:
-        stops = [o for o in self.open_orders(symbol) if o.get("side") == "sell" and o.get("type") in ("stop", "stop_limit")]
+    def _live_stop(self, symbol: str, side: str = "long") -> float | None:
+        """The protective stop order's price: a sell stop under a long, a buy stop over a short."""
+        close = "sell" if side == "long" else "buy"
+        stops = [o for o in self.open_orders(symbol) if o.get("side") == close and o.get("type") in ("stop", "stop_limit")]
         return _f(stops[0]["stop_price"]) if stops else None
+
+    def can_short(self, symbol: str) -> tuple[bool, str]:
+        """Whether Alpaca will lend the shares: shortable and easy to borrow."""
+        a = self._call("GET", f"/v2/assets/{symbol}")
+        if not a.get("shortable"):
+            return False, "not shortable at Alpaca"
+        if not a.get("easy_to_borrow"):
+            return False, "hard to borrow"
+        return True, "shortable, easy to borrow"
+
+    def _sessions_since(self, day: str) -> int:
+        """Trading sessions completed after ``day`` (today counts once it has closed)."""
+        now = datetime.now(MARKET_TZ)
+        today = now.date().isoformat()
+        start = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+        if start > today:
+            return 0
+        days = [d["date"] for d in (self._call("GET", "/v2/calendar", params={"start": start, "end": today}) or [])]
+        return sum(1 for d in days if d < today or (d == today and now.hour >= 16))
 
     def journal(self) -> list[dict]:
         return self._state()["journal"]
@@ -121,25 +165,26 @@ class AlpacaBroker:
         # A position that has gone: record its result in R.
         for sym, meta in list(s["positions"].items()):
             if sym not in now and meta.get("filled"):
-                exit_px = self._last_exit_price(sym)
+                sign = 1 if meta.get("side", "long") == "long" else -1
+                exit_px = self._last_exit_price(sym, meta.get("side", "long"))
                 if exit_px and meta.get("avg_price") and meta.get("initial_stop") is not None:
-                    risk = max(1e-9, meta["avg_price"] - meta["initial_stop"])
-                    r = round((exit_px - meta["avg_price"]) / risk, 2)
+                    risk = max(1e-9, (meta["avg_price"] - meta["initial_stop"]) * sign)
+                    r = round((exit_px - meta["avg_price"]) * sign / risk, 2)
                     s["recent_r"] = (s["recent_r"] + [r])[-50:]
                     self._log(s, {"event": "closed", "symbol": sym, "exit": exit_px, "r": r})
                 del s["positions"][sym]
         # A pending entry that filled.
         for sym, p in now.items():
             meta = s["positions"].setdefault(sym, {"opened": date.today().isoformat()})
+            meta["side"] = _side(p)
             if not meta.get("filled"):
                 meta.update(filled=True, avg_price=_f(p.get("avg_entry_price")))
                 meta.setdefault("initial_stop", meta.get("stop"))
-            meta["high"] = max(meta.get("high", 0.0), _f(p.get("current_price")))
-        # Entries left unfilled too long are cancelled.
-        cutoff = datetime.now(UTC) - timedelta(days=entry_ttl_days)
+            meta["high"] = _best(meta.get("high"), _f(p.get("current_price")), meta["side"])
+        # Entries left unfilled for entry_ttl_days trading sessions are cancelled.
         for o in self.open_orders():
-            placed = datetime.fromisoformat(o["created_at"].replace("Z", "+00:00"))
-            if o.get("side") == "buy" and str(o.get("client_order_id", "")).startswith(PREFIX) and placed < cutoff:
+            placed = datetime.fromisoformat(o["created_at"].replace("Z", "+00:00")).astimezone(MARKET_TZ).date().isoformat()
+            if is_entry(o) and self._sessions_since(placed) >= entry_ttl_days:
                 self._call("DELETE", f"/v2/orders/{o['id']}")
                 s["positions"].pop(o["symbol"], None) if o["symbol"] not in now else None
                 self._log(s, {"event": "cancelled stale entry", "symbol": o["symbol"], "order": o["id"]})
@@ -148,10 +193,11 @@ class AlpacaBroker:
         self._save(s)
         return s
 
-    def _last_exit_price(self, symbol: str) -> float | None:
+    def _last_exit_price(self, symbol: str, side: str = "long") -> float | None:
+        close = "sell" if side == "long" else "buy"
         orders = self._call("GET", "/v2/orders", params={"status": "closed", "symbols": symbol, "limit": 20, "direction": "desc"}) or []
-        sells = [o for o in orders if o.get("side") == "sell" and o.get("filled_avg_price")]
-        return _f(sells[0]["filled_avg_price"]) if sells else None
+        fills = [o for o in orders if o.get("side") == close and o.get("filled_avg_price")]
+        return _f(fills[0]["filled_avg_price"]) if fills else None
 
     def note_analysis(self, symbol: str, day: str, price: float) -> None:
         s = self._state()
@@ -176,62 +222,69 @@ class AlpacaBroker:
         kind = order.get("type")
         s = self._state()
         if kind == "bracket":
-            sym = order["symbol"]
-            body = {"symbol": sym, "qty": str(int(order["qty"])), "side": "buy", "type": "limit", "time_in_force": "gtc",
+            sym, side = order["symbol"], order.get("side", "buy")
+            body = {"symbol": sym, "qty": str(int(order["qty"])), "side": side, "type": "limit", "time_in_force": "gtc",
                     "limit_price": f"{order['entry']['price']:.2f}", "order_class": "bracket",
                     "take_profit": {"limit_price": f"{order['take_profit']:.2f}"},
                     "stop_loss": {"stop_price": f"{order['stop_loss']:.2f}"},
                     "client_order_id": f"{PREFIX}{sym}-{int(time.time())}"}
             res = self._call("POST", "/v2/orders", json=body)
             s["positions"][sym] = {"opened": date.today().isoformat(), "stop": order["stop_loss"], "initial_stop": order["stop_loss"],
-                                   "target": order["take_profit"], "entry_order": res["id"], "filled": False}
-            entry = self._log(s, {"event": "entry placed", "symbol": sym, "order": res["id"], "qty": body["qty"],
+                                   "target": order["take_profit"], "entry_order": res["id"], "filled": False,
+                                   "side": "long" if side == "buy" else "short"}
+            entry = self._log(s, {"event": "long entry placed" if side == "buy" else "short entry placed", "symbol": sym, "order": res["id"], "qty": body["qty"],
                                   "limit": body["limit_price"], "stop": order["stop_loss"], "target": order["take_profit"]})
-        elif kind == "market" and order.get("side") == "sell":
+        elif kind == "market" and order.get("side") in ("sell", "buy"):
             sym, qty = order["symbol"], int(order["qty"])
             held = next((p for p in (self._call("GET", "/v2/positions") or []) if p["symbol"] == sym), None)
             if not held:
-                entry = self._log(s, {"event": "nothing to sell", "symbol": sym, "reason": order.get("reason")})
+                entry = self._log(s, {"event": "nothing to close", "symbol": sym, "reason": order.get("reason")})
                 self._save(s)
                 return entry
-            have = int(_f(held["qty"]))
+            side = _side(held)
+            close = "sell" if side == "long" else "buy"
+            have = int(abs(_f(held["qty"])))
             meta = s["positions"].get(sym, {})
             self._cancel_symbol(sym)
             qty = min(qty, have)
-            res = self._call("POST", "/v2/orders", json={"symbol": sym, "qty": str(qty), "side": "sell", "type": "market",
+            res = self._call("POST", "/v2/orders", json={"symbol": sym, "qty": str(qty), "side": close, "type": "market",
                                                         "time_in_force": "day", "client_order_id": f"{PREFIX}{sym}-x{int(time.time())}"})
             rest = have - qty
             if rest > 0:   # re-protect what is left: the stop, plus the target unless we just took it
-                stop = meta.get("stop") or _f(held["avg_entry_price"]) * 0.9
+                avg = _f(held["avg_entry_price"])
+                stop = meta.get("stop") or avg * (0.9 if side == "long" else 1.1)
                 target = None if order.get("reason") == "target" else meta.get("target")
-                self._protect(sym, rest, stop, target)
+                self._protect(sym, rest, stop, target, close)
                 if order.get("reason") == "target":
                     meta["scaled_out"] = True
-            entry = self._log(s, {"event": "sell placed", "symbol": sym, "qty": qty, "reason": order.get("reason"), "order": res["id"], "left": rest})
+            entry = self._log(s, {"event": f"{'sell' if close == 'sell' else 'cover'} placed", "symbol": sym, "qty": qty,
+                                  "reason": order.get("reason"), "order": res["id"], "left": rest})
         elif kind == "replace_stop":
             sym, new = order["symbol"], float(order["stop"])
-            stops = [o for o in self.open_orders(sym) if o.get("side") == "sell" and o.get("type") in ("stop", "stop_limit")]
+            held = next((p for p in (self._call("GET", "/v2/positions") or []) if p["symbol"] == sym), None)
+            close = "buy" if held and _side(held) == "short" else "sell"
+            stops = [o for o in self.open_orders(sym) if o.get("side") == close and o.get("type") in ("stop", "stop_limit")]
             if stops:
                 res = self._call("PATCH", f"/v2/orders/{stops[0]['id']}", json={"stop_price": f"{new:.2f}"})
                 oid = res["id"]
             else:
-                held = next((p for p in (self._call("GET", "/v2/positions") or []) if p["symbol"] == sym), None)
                 if not held:
                     entry = self._log(s, {"event": "no position for stop", "symbol": sym})
                     self._save(s)
                     return entry
-                oid = self._protect(sym, int(_f(held["qty"])), new, None)
+                oid = self._protect(sym, int(abs(_f(held["qty"]))), new, None, close)
             s["positions"].setdefault(sym, {})["stop"] = new
-            entry = self._log(s, {"event": "stop raised", "symbol": sym, "stop": new, "order": oid})
+            entry = self._log(s, {"event": "stop moved", "symbol": sym, "stop": new, "order": oid})
         else:
             raise AlpacaError(f"Unsupported order: {order}")
         self._save(s)
         return entry
 
-    def _protect(self, symbol: str, qty: int, stop: float, target: float | None) -> str:
+    def _protect(self, symbol: str, qty: int, stop: float, target: float | None, side: str = "sell") -> str:
+        """Protect a position: ``side`` is the closing side, sell for a long, buy for a short."""
         if target:
-            body = {"symbol": symbol, "qty": str(qty), "side": "sell", "type": "limit", "time_in_force": "gtc", "order_class": "oco",
+            body = {"symbol": symbol, "qty": str(qty), "side": side, "type": "limit", "time_in_force": "gtc", "order_class": "oco",
                     "take_profit": {"limit_price": f"{target:.2f}"}, "stop_loss": {"stop_price": f"{stop:.2f}"}}
         else:
-            body = {"symbol": symbol, "qty": str(qty), "side": "sell", "type": "stop", "time_in_force": "gtc", "stop_price": f"{stop:.2f}"}
+            body = {"symbol": symbol, "qty": str(qty), "side": side, "type": "stop", "time_in_force": "gtc", "stop_price": f"{stop:.2f}"}
         return self._call("POST", "/v2/orders", json=body)["id"]

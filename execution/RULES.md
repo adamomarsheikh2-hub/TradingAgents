@@ -16,7 +16,7 @@ points, not recommendations. This is research software, not financial advice.
 |---|---|
 | Mode | `paper`: plans are dry runs and orders go to a paper journal only |
 | Live trading | needs `EXEC_MODE=live` **and** `EXEC_LIVE_CONFIRM=yes`; no live broker adapter is installed yet |
-| Shorting | off: a Sell on a name you don't hold is sat out |
+| Shorting | `EXEC_ALLOW_SHORT`: off by default. When on, Sell and Underweight calls open shorts (section 2b) |
 
 ## 1. The daily scan
 
@@ -39,7 +39,7 @@ or failed, so a sit-out always says why.
 
 | # | Rule | Default |
 |---|---|---|
-| 1 | Rating is bullish | Buy = full size, Overweight = half size; Hold/Underweight/Sell/Review = no new long |
+| 1 | Rating is tradeable | Buy = long, full size · Overweight = long, partial size · with shorting on: Sell = short, full size · Underweight = short, partial size · Hold/Review = no trade |
 | 2 | Decision is fresh | analysis no older than 3 days; older is re-analysed, not traded |
 | 3 | Not already held | no pyramiding |
 | 4 | Daily loss limit | no new entries once down 2% on the day |
@@ -58,9 +58,33 @@ ranges use their midpoint). If the decision leaves one out:
 - **Stop**: 2 ATR(14) below entry.
 - **Target**: 2R above entry.
 
-**The order** is a bracket: a limit buy at the entry, with a stop-loss and a
+**The order** is a bracket: a limit order to open, with a stop-loss and a
 take-profit attached at the broker, so protection exists even when this
-system is offline. An unfilled entry is cancelled after 3 days.
+system is offline.
+
+- **Where the limit sits:** an entry the decision states is a level to wait
+  for, so the limit sits there. Without one, the limit sits the chase
+  allowance past today's close (+1% for a long, −1% for a short; your
+  `EXEC_MAX_CHASE_PCT`), so it fills at the next open unless the stock gaps
+  further than the rules let it chase.
+- **Size uses the worst fill:** shares are sized from the limit price, not
+  the close, so the risk to the stop is never more than budgeted.
+- **Timeout:** an unfilled entry is cancelled after 3 **trading sessions**
+  (holidays don't use it up).
+
+### 2b. Shorts
+
+With `EXEC_ALLOW_SHORT=yes`, bearish calls are traded as mirror images of the
+longs: the stop sits **above** the entry and the target **below** it.
+
+- **Levels:** a bearish decision's prose often gives levels for someone who
+  holds the stock (a stop below the price). Those are ignored for the short:
+  only levels that read as a short (stop above the entry, target below) are
+  used. Otherwise the stop is 2 ATR above the price and the target 2R below.
+- **Borrow check:** a short is only sent when Alpaca reports the stock as
+  shortable and easy to borrow.
+- **Limits:** the same risk, position, leverage and kill-switch limits apply,
+  and longs and shorts share one gross-leverage cap.
 
 ## 3. Position size and leverage
 
@@ -84,12 +108,14 @@ until a winner.
 
 Checked in this order:
 
-1. **Stop traded** (the day's low ≤ stop) → **EXIT**. The broker's stop order has already done it; the plan records it.
-2. **New SELL call** → **EXIT** at market. **New UNDERWEIGHT call** → **TRIM** half. A new Hold, Buy or Overweight keeps the position (no adding).
+Shorts follow the same rules mirrored: "up" means in the trade's favour.
+
+1. **Stop traded** (a long's low, or a short's high, reaches the stop) → **EXIT**. The broker's stop order has already done it; the plan records it.
+2. **A new call against the position:** for a long, Sell → **EXIT** and Underweight → **TRIM** half; for a short, Buy → **EXIT** (cover) and Overweight → **TRIM** half. Any other call keeps the position (no adding).
 3. **Target reached** → **TRIM** 50%; the rest trails.
-4. **Stop moves, only ever up:**
+4. **Stop moves, only ever tighter** (up for a long, down for a short):
    - At +1R, the stop goes to **breakeven** (entry).
-   - After breakeven or a scale-out, the stop **trails 2.5 ATR below the highest price** since entry.
+   - After breakeven or a scale-out, the stop **trails 2.5 ATR behind the best price** since entry (the high for a long, the low for a short).
 5. **Time stop:** after 20 days, if the trade is under +0.5R → **EXIT**.
 6. **Re-analyse** every 5 days, or sooner if price has moved 2 ATR since the last analysis.
 7. Otherwise **HOLD**.
@@ -129,5 +155,4 @@ Weekends and market holidays (from Alpaca's calendar) are skipped. A restart mid
 ## 7. What is not built yet
 
 - Earnings and event blackouts (no new entries just before earnings).
-- Short entries (Sell signals on names not held are sat out).
 - Live trading.

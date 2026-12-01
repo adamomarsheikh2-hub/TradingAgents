@@ -12,17 +12,22 @@ class Position:
     target: float | None
     initial_stop: float              # the stop at entry: one R is avg_price - initial_stop
     opened: str                      # YYYY-MM-DD
-    high: float = 0.0                # highest price since entry, for trailing
+    high: float = 0.0                # best price since entry, for trailing: highest for a long, lowest for a short
     scaled_out: bool = False
     last_analysis: str | None = None
     last_analysis_price: float | None = None
+    side: str = "long"               # long | short; qty is always positive
+
+    @property
+    def sign(self) -> int:
+        return 1 if self.side == "long" else -1
 
     @property
     def risk_per_share(self) -> float:
-        return max(1e-9, self.avg_price - self.initial_stop)
+        return max(1e-9, (self.avg_price - self.initial_stop) * self.sign)
 
     def r_multiple(self, price: float) -> float:
-        return (price - self.avg_price) / self.risk_per_share
+        return (price - self.avg_price) * self.sign / self.risk_per_share
 
 
 @dataclass

@@ -32,6 +32,8 @@ class FakeAlpaca:
         self.orders = {}
         self.closed = []
         self.n = 0
+        self.sessions = []          # trading days the calendar reports
+        self.unshortable, self.hard_to_borrow = set(), set()
 
     def request(self, method, url, params=None, json=None, timeout=None):
         path = url.replace(PAPER_URL, "")
@@ -40,6 +42,11 @@ class FakeAlpaca:
             return Res(200, self.account)
         if path == "/v2/clock":
             return Res(200, {"is_open": True, "next_open": "2026-11-23T14:30:00Z"})
+        if path == "/v2/calendar":
+            return Res(200, [{"date": d} for d in self.sessions if params["start"] <= d <= params["end"]])
+        if path.startswith("/v2/assets/"):
+            sym = path.rsplit("/", 1)[1]
+            return Res(200, {"symbol": sym, "shortable": sym not in self.unshortable, "easy_to_borrow": sym not in self.hard_to_borrow})
         if path == "/v2/positions":
             return Res(200, list(self.positions.values()))
         if path == "/v2/orders" and method == "GET":
@@ -184,8 +191,9 @@ def test_sync_records_closed_trades_in_r_and_cancels_stale_entries(alpaca):
     broker.sync()
     fake.positions.clear()
     fake.closed.append({"symbol": "NVDA", "side": "sell", "filled_avg_price": "202.0"})
-    stale = (datetime.now(UTC) - timedelta(days=5)).isoformat()
-    fake.orders["old"] = {"id": "old", "symbol": "AMD", "side": "buy", "client_order_id": "ta-AMD-1", "created_at": stale, "qty": "10", "type": "limit"}
+    placed = datetime.now(UTC) - timedelta(days=6)
+    fake.sessions = [(placed + timedelta(days=i)).date().isoformat() for i in range(1, 6)]   # sessions since, all closed
+    fake.orders["old"] = {"id": "old", "symbol": "AMD", "side": "buy", "client_order_id": "ta-AMD-1", "created_at": placed.isoformat(), "qty": "10", "type": "limit"}
     state = broker.sync(entry_ttl_days=3)
     assert state["recent_r"] == [-1.0]
     assert "old" not in fake.orders
@@ -197,7 +205,8 @@ def test_execute_plan_runs_in_order_skips_duplicates_and_survives_a_failure(alpa
     fake, broker = alpaca
     fake.hold("OLD", 10, 50.0, 40.0)
     fake.stop_order("OLD", 10, 45.0)
-    fake.orders["pending"] = {"id": "pending", "symbol": "AMD", "side": "buy", "type": "limit", "qty": "5", "created_at": datetime.now(UTC).isoformat()}
+    fake.orders["pending"] = {"id": "pending", "symbol": "AMD", "side": "buy", "type": "limit", "qty": "5",
+                              "client_order_id": "ta-AMD-1", "created_at": datetime.now(UTC).isoformat()}
     plan = {"actions": [
         {"kind": "EXIT", "ticker": "OLD", "order": {"type": "market", "side": "sell", "symbol": "OLD", "qty": 10, "reason": "stop"}},
         {"kind": "MOVE_STOP", "ticker": "GONE", "order": {"type": "replace_stop", "symbol": "GONE", "stop": 9.0}},

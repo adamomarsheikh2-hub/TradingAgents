@@ -15,7 +15,9 @@ def execute_plan(broker, plan: dict) -> list[dict]:
     results = []
     pending = set()
     if hasattr(broker, "open_orders"):
-        pending = {o["symbol"] for o in broker.open_orders() if o.get("side") == "buy"}
+        from .alpaca import is_entry
+
+        pending = {o["symbol"] for o in broker.open_orders() if is_entry(o)}
     for action in plan["actions"]:
         if action["kind"] not in SENDS or not action.get("order"):
             continue
@@ -23,7 +25,13 @@ def execute_plan(broker, plan: dict) -> list[dict]:
         if action["kind"] == ENTER and order["symbol"] in pending:
             results.append({"symbol": order["symbol"], "kind": ENTER, "status": "skipped", "detail": "an entry order is already open"})
             continue
-        if action["kind"] == EXIT and order.get("reason") == "stop" and getattr(broker, "_live_stop", None) and broker._live_stop(order["symbol"]):
+        if action["kind"] == ENTER and order.get("direction") == "short" and hasattr(broker, "can_short"):
+            ok, why = broker.can_short(order["symbol"])
+            if not ok:
+                results.append({"symbol": order["symbol"], "kind": ENTER, "status": "skipped", "detail": f"short not possible: {why}"})
+                continue
+        if action["kind"] == EXIT and order.get("reason") == "stop" and getattr(broker, "_live_stop", None) \
+                and broker._live_stop(order["symbol"], order.get("direction", "long")):
             # The broker holds a live stop order: it closes the position itself.
             results.append({"symbol": order["symbol"], "kind": EXIT, "status": "skipped", "detail": "the broker's stop order handles it"})
             continue

@@ -1,22 +1,35 @@
-"""Entry rules: given a fresh decision, enter, or sit out and say why.
+"""Entry rules: given a fresh decision, enter long, enter short, or sit out and say why.
 
 Every rule is evaluated and recorded, passed or failed, so a plan shows the
 whole reasoning rather than the first objection. A trade is placed only when
-every rule passes.
+every rule passes. Bullish calls go long; bearish calls go short only when
+the policy allows shorting.
 """
 
 import math
 from datetime import date
 
-from .levels import complete, parse_levels
+from .levels import levels_for
 from .models import ENTER, SIT_OUT, Account, Action, Check, Decision, Market
 from .policy import Policy
-
-BULLISH = {"BUY": 1.0, "OVERWEIGHT": None}   # Overweight's weight comes from the policy
 
 
 def _days(a: str, b: str) -> int:
     return (date.fromisoformat(b) - date.fromisoformat(a)).days
+
+
+def direction_of(rating: str, policy: Policy) -> tuple[str | None, float]:
+    """long / short / None for a rating, and the size weight it trades at."""
+    r = rating.upper()
+    if r == "BUY":
+        return "long", 1.0
+    if r == "OVERWEIGHT":
+        return "long", policy.overweight_size
+    if policy.allow_short and r == "SELL":
+        return "short", 1.0
+    if policy.allow_short and r == "UNDERWEIGHT":
+        return "short", policy.overweight_size
+    return None, 0.0
 
 
 def risk_budget(account: Account, policy: Policy) -> tuple[float, str]:
@@ -33,15 +46,19 @@ def risk_budget(account: Account, policy: Policy) -> tuple[float, str]:
     return account.equity * pct / 100, f"{pct:.2f}% of equity"
 
 
-def size(entry: float, stop: float, weight: float, account: Account, policy: Policy) -> tuple[int, list[str]]:
-    """Shares to buy: the smallest of the risk, position, leverage and buying-power limits."""
+def size(fill: float, stop: float, weight: float, account: Account, policy: Policy) -> tuple[int, list[str]]:
+    """Shares: the smallest of the risk, position, leverage and buying-power limits.
+
+    ``fill`` is the worst price the entry order can fill at (its limit), so the
+    risk to the stop is never larger than budgeted.
+    """
     budget, why = risk_budget(account, policy)
-    per_share = entry - stop
+    per_share = abs(fill - stop)
     limits = {
         f"risk ({why})": math.floor(budget * weight / per_share),
-        f"position cap {policy.max_position_pct:g}% of equity": math.floor(account.equity * policy.max_position_pct / 100 / entry),
-        f"leverage cap {policy.leverage_cap:g}x": math.floor(max(0.0, account.equity * policy.leverage_cap - account.gross_exposure) / entry),
-        "buying power": math.floor(account.buying_power / entry),
+        f"position cap {policy.max_position_pct:g}% of equity": math.floor(account.equity * policy.max_position_pct / 100 / fill),
+        f"leverage cap {policy.leverage_cap:g}x": math.floor(max(0.0, account.equity * policy.leverage_cap - account.gross_exposure) / fill),
+        "buying power": math.floor(account.buying_power / fill),
     }
     qty = max(0, min(limits.values()))
     binding = min(limits, key=limits.get)
@@ -54,11 +71,16 @@ def evaluate_entry(decision: Decision, market: Market, account: Account, policy:
     add = lambda rule, ok, detail: checks.append(Check(rule, bool(ok), detail))  # noqa: E731
 
     # The call itself.
-    weight = 1.0 if rating == "BUY" else policy.overweight_size if rating == "OVERWEIGHT" else 0.0
-    add("bullish rating", weight > 0, f"{rating} → {'long at ' + format(weight, '.0%') + ' size' if weight else 'no new long'}")
+    direction, weight = direction_of(rating, policy)
+    if direction:
+        add("tradeable rating", True, f"{rating} → {direction} at {weight:.0%} size")
+    else:
+        bearish = rating in ("SELL", "UNDERWEIGHT")
+        add("tradeable rating", False, f"{rating} → " + ("no trade: shorting is off" if bearish else "no trade"))
     age = _days(decision.trade_date, market.date)
     add("decision is fresh", age <= policy.max_decision_age_days, f"{age} days old (limit {policy.max_decision_age_days})")
-    add("not already held", account.position(decision.ticker) is None, "no open position" if not account.position(decision.ticker) else "already in the book")
+    held = account.position(decision.ticker)
+    add("not already held", held is None, "no open position" if not held else f"already {held.side} in the book")
 
     # Kill switches.
     day_loss = (account.day_start_equity - account.equity) / account.day_start_equity * 100
@@ -68,30 +90,44 @@ def evaluate_entry(decision: Decision, market: Market, account: Account, policy:
         "halted: reset by hand" if account.halted else f"{max(0, dd):.2f}% below peak (limit {policy.max_drawdown_pct:g}%)")
     add("open positions", len(account.positions) < policy.max_open_positions, f"{len(account.positions)} of {policy.max_open_positions}")
 
-    # Levels.
-    lv = complete(parse_levels(decision.text), market.price, market.atr, policy)
-    have = lv.entry and lv.stop and lv.stop < lv.entry
-    add("stop below entry", have, f"entry {lv.entry:.2f}, stop {lv.stop:.2f}" if have else "no usable stop (none stated and no ATR)")
+    if not direction:
+        add("position size", False, "0 shares")
+        return Action(SIT_OUT, decision.ticker, f"Sit out: {', '.join(c.rule for c in checks if not c.ok)}", 0, None, checks)
+
+    # Levels: s is +1 for a long, -1 for a short; "above" means in the trade's favour.
+    s = 1 if direction == "long" else -1
+    lv, stated = levels_for(decision.text, direction, market.price, market.atr, policy)
+    have = lv.entry and lv.stop and (lv.entry - lv.stop) * s > 0
+    side_word = "below" if s > 0 else "above"
+    add(f"stop {side_word} entry", have, f"entry {lv.entry:.2f}, stop {lv.stop:.2f}" if have else "no usable stop (none stated and no ATR)")
+    limit = None
     if have:
-        stop_atr = (lv.entry - lv.stop) / market.atr if market.atr else None
+        stop_atr = abs(lv.entry - lv.stop) / market.atr if market.atr else None
         add("stop distance", stop_atr is None or policy.min_stop_atr <= stop_atr <= policy.max_stop_atr,
             f"{stop_atr:.2f} ATR (allowed {policy.min_stop_atr:g}–{policy.max_stop_atr:g})" if stop_atr else "no ATR to judge it")
-        rr = (lv.target - lv.entry) / (lv.entry - lv.stop) if lv.target else 0
+        rr = (lv.target - lv.entry) * s / abs(lv.entry - lv.stop) if lv.target else 0
         add("reward : risk", rr >= policy.min_reward_risk, f"{rr:.2f} (min {policy.min_reward_risk:g}), target {lv.target:.2f}" if lv.target else "no target")
-        chase = (market.price - lv.entry) / lv.entry * 100
-        add("not chasing", chase <= policy.max_chase_pct, f"price {market.price:.2f} is {chase:+.2f}% from entry (limit +{policy.max_chase_pct:g}%)")
-        add("stop not already hit", market.price > lv.stop, f"price {market.price:.2f} vs stop {lv.stop:.2f}")
+        chase = (market.price - lv.entry) / lv.entry * 100 * s
+        add("not chasing", chase <= policy.max_chase_pct, f"price {market.price:.2f} is {chase:+.2f}% past the entry (limit +{policy.max_chase_pct:g}%)")
+        add("stop not already hit", (market.price - lv.stop) * s > 0, f"price {market.price:.2f} vs stop {lv.stop:.2f}")
+        # A stated entry is a level to wait for. Without one, the limit sits the
+        # chase allowance past today's price, so the order fills at the next
+        # open unless the stock gaps further than the rules let it chase.
+        limit = lv.entry if stated else market.price * (1 + s * policy.max_chase_pct / 100)
 
-    qty, sizing = (size(lv.entry, lv.stop, weight, account, policy) if have and weight else (0, []))
+    qty, sizing = size(limit, lv.stop, weight, account, policy) if have else (0, [])
     add("position size", qty >= 1, f"{qty} shares" + (f" · {'; '.join(sizing)}" if sizing else ""))
 
     if all(c.ok for c in checks):
+        side = "buy" if direction == "long" else "sell"
         order = {
-            "type": "bracket", "side": "buy", "qty": qty, "symbol": decision.ticker,
-            "entry": {"type": "limit", "price": round(lv.entry, 2), "time_in_force": f"cancel after {policy.entry_ttl_days} days"},
+            "type": "bracket", "side": side, "direction": direction, "qty": qty, "symbol": decision.ticker,
+            "entry": {"type": "limit", "price": round(limit, 2), "time_in_force": f"cancel after {policy.entry_ttl_days} trading days"},
             "stop_loss": round(lv.stop, 2), "take_profit": round(lv.target, 2),
-            "risk": round(qty * (lv.entry - lv.stop), 2), "value": round(qty * lv.entry, 2), "levels_from": lv.source,
+            "risk": round(qty * abs(limit - lv.stop), 2), "value": round(qty * limit, 2),
+            "levels_from": lv.source, "entry_stated": stated,
         }
-        return Action(ENTER, decision.ticker, f"Buy {qty} {decision.ticker} at {lv.entry:.2f} limit, stop {lv.stop:.2f}, target {lv.target:.2f}", qty, order, checks)
+        verb = "Buy" if direction == "long" else "Short"
+        return Action(ENTER, decision.ticker, f"{verb} {qty} {decision.ticker} at {limit:.2f} limit, stop {lv.stop:.2f}, target {lv.target:.2f}", qty, order, checks)
     failed = [c.rule for c in checks if not c.ok]
     return Action(SIT_OUT, decision.ticker, f"Sit out: {', '.join(failed)}", 0, None, checks)

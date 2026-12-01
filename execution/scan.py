@@ -12,11 +12,11 @@ The plan is advice to the broker layer; nothing here sends an order.
 
 from dataclasses import replace
 
-from .levels import complete, parse_levels
+from .levels import levels_for
 from .manage import review_position
 from .models import ENTER, ORDER, REANALYSE, Account, Decision, Market, Position
 from .policy import Policy
-from .rules import evaluate_entry
+from .rules import direction_of, evaluate_entry
 
 
 def daily_plan(account: Account, decisions: dict[str, Decision], markets: dict[str, Market], policy: Policy, today: str) -> dict:
@@ -34,10 +34,13 @@ def daily_plan(account: Account, decisions: dict[str, Decision], markets: dict[s
     # Entries, best reward : risk first, each counted against the caps.
     def rr(d: Decision) -> float:
         m = markets.get(d.ticker)
-        if not m:
+        direction, _ = direction_of(d.rating, policy)
+        if not m or not direction:
             return 0
-        lv = complete(parse_levels(d.text), m.price, m.atr, policy)
-        return (lv.target - lv.entry) / (lv.entry - lv.stop) if lv.target and lv.stop and lv.entry and lv.entry > lv.stop else 0
+        lv, _ = levels_for(d.text, direction, m.price, m.atr, policy)
+        if not (lv.entry and lv.stop and lv.target) or lv.entry == lv.stop:
+            return 0
+        return (lv.target - lv.entry) / (lv.entry - lv.stop)   # same sign either side
 
     sim = replace(account, positions=list(account.positions))
     for d in sorted((d for t, d in decisions.items() if not account.position(t)), key=rr, reverse=True):
@@ -48,7 +51,8 @@ def daily_plan(account: Account, decisions: dict[str, Decision], markets: dict[s
         actions.append(action)
         if action.kind == ENTER:
             o = action.order
-            sim.positions.append(Position(d.ticker, o["qty"], o["entry"]["price"], o["stop_loss"], o["take_profit"], o["stop_loss"], today))
+            sim.positions.append(Position(d.ticker, o["qty"], o["entry"]["price"], o["stop_loss"], o["take_profit"], o["stop_loss"], today,
+                                          side=o["direction"]))
             sim.buying_power -= o["value"]
         if action.kind != ENTER and any(c.rule == "decision is fresh" and not c.ok for c in action.checks):
             queue.append(d.ticker)
