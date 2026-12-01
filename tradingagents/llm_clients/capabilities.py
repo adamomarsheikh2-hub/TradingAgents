@@ -82,6 +82,18 @@ _MINIMAX_THINKING = ModelCapabilities(
     requires_reasoning_split=True,
 )
 
+# Kimi's thinking models (K3 and later, served on OpenRouter as
+# ``moonshotai/kimi-k3*``) only accept tool_choice "auto" or "none" while
+# thinking, so a forced function-spec tool_choice fails the same way
+# DeepSeek's does. The schema still ships as a tool; if the model answers in
+# prose instead, the agents fall back to free text and parse the rating.
+_KIMI_THINKING = ModelCapabilities(
+    supports_tool_choice=False,
+    supports_json_mode=True,
+    supports_json_schema=False,
+    preferred_structured_method="function_calling",
+)
+
 _DEFAULT = ModelCapabilities(
     supports_tool_choice=True,
     supports_json_mode=True,
@@ -118,6 +130,7 @@ _BY_PATTERN: list[tuple[re.Pattern[str], ModelCapabilities]] = [
     (re.compile(r"^deepseek-reasoner"), _DEEPSEEK_THINKING),
     (re.compile(r"^deepseek-flash"), _DEEPSEEK_THINKING),
     (re.compile(r"^MiniMax-M\d"), _MINIMAX_THINKING),
+    (re.compile(r"^(moonshotai/)?kimi-k3"), _KIMI_THINKING),
 ]
 
 

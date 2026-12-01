@@ -171,3 +171,11 @@ def test_capabilities_dataclass_is_frozen():
     caps = get_capabilities("deepseek-chat")
     with pytest.raises(FrozenInstanceError):
         caps.supports_tool_choice = False  # type: ignore[misc]
+
+
+@pytest.mark.unit
+def test_kimi_k3_thinking_models_do_not_force_tool_choice():
+    for name in ("moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3", "kimi-k3.1-pro"):
+        assert get_capabilities(name).supports_tool_choice is False
+    assert get_capabilities("moonshotai/kimi-k2.6").supports_tool_choice is True
+    assert get_capabilities("anthropic/claude-haiku-5.5").supports_tool_choice is True
