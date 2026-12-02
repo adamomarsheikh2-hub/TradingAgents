@@ -57,6 +57,12 @@ class Policy:
     reanalyse_every_days: int = 5       # fresh agent run on each open position
     reanalyse_move_atr: float = 2.0     # ...or sooner if price moves this many ATRs
 
+    # --- supply-chain gate (the Supply Chain Analyst's closing risk level) -------------
+    chain_gate: bool = True             # off: the report still informs the agents, the rules ignore it
+    chain_high_size: float = 0.5        # HIGH risk: new longs trade at this fraction of their size
+    chain_high_trail_atr: float = 1.5   # HIGH risk: an open long's stop tightens to this many ATRs under price
+    # CRITICAL risk: no new longs, and open longs are closed.
+
     # --- daily scan ----------------------------------------------------------------
     max_analyses_per_day: int = 4       # each full run costs ~30 minutes of model time
     watchlist: tuple = ()

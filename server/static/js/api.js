@@ -20,6 +20,8 @@ export const api = {
   prices: (ticker) => json(`/api/prices?ticker=${encodeURIComponent(ticker)}&days=400`),
   quotes: (tickers) => json(`/api/quotes?tickers=${encodeURIComponent(tickers.join(","))}&days=90`),
   equity: () => json("/api/equity?period=3M"),
+  chain: (ticker) => json(`/api/chain?ticker=${encodeURIComponent(ticker)}`),
+  chains: () => json("/api/chains"),
   sample: () => json("/static/demo-run.json"),
   start: (body, password) => json("/api/runs", {
     method: "POST",

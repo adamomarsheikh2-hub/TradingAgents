@@ -23,7 +23,7 @@ export function render(params) {
       <div class="crumbs"><a href="#/runs">Runs</a> / <span class="mono">${esc(run.id)}</span>${run.sample ? " · sample" : ""}</div>
       <div class="quote"><h1><a href="#/t/${esc(T)}" style="color:inherit">${esc(T)}</a></h1><span class="muted">${esc(run.trade_date)}</span>${status(run.status)}</div>
     </div>
-    <div class="right">${run.sample ? "" : `<a class="btn sm" target="_blank" rel="noopener" href="/api/runs/${esc(run.id)}/report">Full report</a>`}</div>
+    <div class="right"><a class="btn sm" href="#/workflow/${esc(run.id)}">Workflow</a>${run.sample ? "" : `<a class="btn sm" target="_blank" rel="noopener" href="/api/runs/${esc(run.id)}/report">Full report</a>`}</div>
   </div>`;
 
   const strip = stats([

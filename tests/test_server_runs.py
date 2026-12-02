@@ -52,7 +52,10 @@ def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkey
     assert {"Market Analyst", "Sentiment Analyst", "News Analyst", "Fundamentals Analyst",
             "Bull Researcher", "Bear Researcher", "Research Manager", "Trader",
             "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst",
-            "Portfolio Manager"} <= done
+            "Portfolio Manager", "Supply Chain Analyst"} <= done
+    # The Supply Chain Analyst's closing labels reach the plan as their own event.
+    chain = [e for e in run.events if e["type"] == "chain_risk"]
+    assert len(chain) == 1 and chain[0]["level"] in ("LOW", "ELEVATED", "HIGH", "CRITICAL")
     working = {e["agent"] for e in run.events if e["type"] == "agent_working"}
     assert done - {"Memory Log"} <= working
     assert {e["agent"] for e in run.events if e["type"] == "tool_call"} >= {"Market Analyst"}
@@ -63,3 +66,28 @@ def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkey
     reloaded = server_runs.RunManager(tmp_path / "runs").runs["t"]
     assert reloaded.status == "done" and reloaded.rating == "Overweight"
     assert reloaded.events == run.events
+
+
+@pytest.mark.unit
+def test_only_tickers_with_a_mapped_chain_get_the_supply_chain_analyst(tmp_path, monkeypatch):
+    monkeypatch.setattr(server_runs.RunManager, "_execute", lambda self, run, asset_type: None)
+    manager = server_runs.RunManager(tmp_path / "runs")
+    assert "supply_chain" in manager.start("NVDA", TRADE_DATE, None).analysts
+    for r in manager.runs.values():
+        r.status = "done"
+    assert "supply_chain" not in manager.start("PLTR", TRADE_DATE, None).analysts
+
+
+@pytest.mark.unit
+def test_the_plan_reads_the_chain_risk_level_of_each_decision():
+    from server.trading import latest_decisions
+
+    class R:
+        ticker, trade_date, id, created = "NVDA", TRADE_DATE, "x", 1.0
+        events = [{"type": "chain_risk", "level": "HIGH", "signal": "ADVERSE"},
+                  {"type": "decision", "rating": "Buy", "text": "**Rating**: Buy"}]
+
+    class M:
+        runs = {"x": R()}
+
+    assert latest_decisions(M())["NVDA"].chain_risk == "HIGH"

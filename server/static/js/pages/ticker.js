@@ -7,6 +7,8 @@ import { panel, rating, seg, table, kv, empty } from "../ui.js";
 import { priceChart } from "../viz/mount.js";
 import { outcome } from "../viz/chart.js";
 import { KIND, checks } from "./trading.js";
+import { chainPanel, riskBadge } from "../components/chain.js";
+import { hasChain } from "../desk.js";
 
 export const title = "Symbol";
 
@@ -55,14 +57,15 @@ export function render({ ticker }) {
         ${panel("Today's plan", planBox(t))}
         ${position(t)}
       </div>
-    </div>`;
+    </div>
+    ${hasChain(t) ? `<div class="mt">${chainPanel(t, d)}</div>` : ""}`;
 }
 
 function latest(t, d, lv, bars) {
   if (!d) return empty(`No decision on ${t} yet. Use Analyse ${t} to run the agents.`);
   const res = Array.isArray(bars) ? outcome(bars, d.trade_date, lv, d.rating) : null;
   const summary = clip(plain(String(d.decision || "").replace(/\*\*Rating\*\*:[^\n]*/i, "").replace(/\*\*Executive Summary\*\*:?/i, "")), 520);
-  return `<div style="display:flex;align-items:baseline;gap:10px">${rating(d.rating)}<span class="muted small">for ${esc(d.trade_date)}</span></div>
+  return `<div style="display:flex;align-items:baseline;gap:10px">${rating(d.rating)}<span class="muted small">for ${esc(d.trade_date)}</span>${riskBadge(d.chain_risk)}</div>
     <div class="lv">
       <div><span>Entry</span><b>${money(lv.entry)}</b></div>
       <div><span>Stop</span><b class="neg">${money(lv.stop)}</b></div>

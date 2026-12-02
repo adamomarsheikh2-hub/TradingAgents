@@ -2,8 +2,10 @@
 
   1. sync the broker (fills, closed trades, stale entries)
   2. work out today's analysis queue from the rules
-  3. run those analyses, one after another
-  4. rebuild the plan with the fresh decisions and send its orders
+  3. scan every traded ticker's supply chain (prices, disruption headlines,
+     geopolitics); tickers whose chain raised an alarm move to the front
+  4. run those analyses, one after another
+  5. rebuild the plan with the fresh decisions and send its orders
 
 EXEC_AUTO=on turns it on; EXEC_AUTO_TIME (New York time, default 16:30) sets
 when. A cycle interrupted by a restart resumes the same evening. Live trading
@@ -128,6 +130,15 @@ class Autopilot:
             queue = build_plan(self.manager, policy, broker, today)["analyse"]
             self.log(f"analysis queue: {', '.join(queue) or 'empty'}")
 
+            self.phase = "scanning supply chains"
+            alarms = self._scan_chains([*policy.watchlist, *queue], today)
+            if alarms:
+                rank = {"ALERT": 0, "WATCH": 1, "CALM": 2}
+                queue = sorted(queue, key=lambda t: rank.get(alarms.get(t, "CALM"), 2))
+                loud = [f"{t} {a}" for t, a in alarms.items() if a != "CALM"]
+                self.log(f"supply chains scanned ({len(alarms)}): {', '.join(loud) or 'all calm'}"
+                         + (f"; queue now {', '.join(queue)}" if loud and queue else ""))
+
             analysed = []
             for ticker in queue:
                 self.phase = f"analysing {ticker}"
@@ -158,6 +169,16 @@ class Autopilot:
         self._save(s)
         self.log(f"{today}: cycle done")
         return summary
+
+    def _scan_chains(self, tickers, today: str) -> dict[str, str]:
+        """Today's chain briefs, cached for the analyses that follow; alarms by ticker."""
+        try:
+            from tradingagents.supplychain.scan import warm
+
+            return warm(list(dict.fromkeys(tickers)), today)
+        except Exception as exc:   # the scan is background: the cycle goes on without it
+            self.log(f"supply-chain scan failed: {type(exc).__name__}: {exc}")
+            return {}
 
     def _analyse(self, ticker: str, today: str) -> str | None:
         deadline = time.monotonic() + RUN_TIMEOUT

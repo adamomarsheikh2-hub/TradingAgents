@@ -97,6 +97,8 @@ export const usd = (v, d = 2) => (v == null || Number.isNaN(+v) ? "—" : `${v <
 export const price = (v) => (v == null ? "—" : (+v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const pct = (v, d = 2) => (v == null || !Number.isFinite(+v) ? "—" : `${v > 0 ? "+" : ""}${(+v).toFixed(d)}%`);
 export const tone = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
+// A timestamp as New York time, where the market and the autopilot keep their clock.
+export const nyClock = (t) => (t ? new Date(t * 1000).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "—");
 export const isoTime = (iso) => String(iso || "").slice(5, 16).replace("T", " ");
 export const mid = (v) => {
   if (!v) return null;

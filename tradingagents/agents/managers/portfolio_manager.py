@@ -50,6 +50,12 @@ def create_portfolio_manager(llm):
             else ""
         )
 
+        chain = (state.get("supply_chain_report") or "").strip()
+        supply_chain_line = (
+            "- Supply Chain Analyst (suppliers, customers, geopolitics; its closing risk level also gates execution):\n"
+            f"{chain}\n" if chain else ""
+        )
+
         prompt = f"""As the Portfolio Manager, synthesize the risk analysts' debate and deliver the final trading decision.
 
 {instrument_context}
@@ -68,7 +74,7 @@ def create_portfolio_manager(llm):
 **Context:**
 - Research Manager's investment plan: **{research_plan}**
 - Trader's transaction proposal: **{trader_plan}**
-{lessons_line}
+{lessons_line}{supply_chain_line}
 **Risk Analysts Debate History:**
 {history}
 

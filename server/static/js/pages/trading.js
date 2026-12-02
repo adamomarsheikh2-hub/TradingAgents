@@ -153,6 +153,7 @@ function policy(p) {
     ["Time stop", `${p.max_holding_days} days under ${p.time_stop_min_r}R`],
     ["Re-analyse", `every ${p.reanalyse_every_days} days or a ${p.reanalyse_move_atr} ATR move`],
     ["Analyses per day", `${p.max_analyses_per_day}`],
+    ["Supply-chain gate", p.chain_gate ? `HIGH: longs at ${p.chain_high_size * 100}% size, stops ${p.chain_high_trail_atr} ATR under price · CRITICAL: no new longs, longs closed` : "Off (report informs the agents only)"],
   ].map(([k, v]) => [k, esc(v)]), "cols-3");
 }
 

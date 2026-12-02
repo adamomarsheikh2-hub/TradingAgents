@@ -24,10 +24,11 @@ from tradingagents.dataflows.config import run_config
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.graph.analyst_execution import ANALYST_NODE_SPECS
 from tradingagents.graph.trading_graph import TradingAgentsGraph, _validate_trade_date
+from tradingagents.supplychain import chain_for, parse_labels
 
 logger = logging.getLogger(__name__)
 
-ANALYST_KEYS = ("market", "social", "news", "fundamentals")
+ANALYST_KEYS = ("market", "social", "news", "fundamentals", "supply_chain")
 SNIPPET = 600   # characters of an agent's message sent to the page
 
 
@@ -151,6 +152,8 @@ class RunManager:
         chosen = [a for a in ANALYST_KEYS if a in (analysts or ANALYST_KEYS)]
         if asset_type == "crypto":   # no company financials for a coin
             chosen = [a for a in chosen if a != "fundamentals"]
+        if chain_for(ticker) is None:   # only tickers with a mapped supply chain get that analyst
+            chosen = [a for a in chosen if a != "supply_chain"]
         if not chosen:
             raise ValueError("pick at least one analyst")
 
@@ -217,6 +220,9 @@ class RunManager:
                     if chunk.get("error"):
                         run.emit("agent_error", agent=agent, error=str(chunk["error"]))
                     run.emit("agent_done", agent=agent, **self._outputs(chunk.get("result")))
+                    if agent == "Supply Chain Analyst" and isinstance(chunk.get("result"), dict):
+                        risk, signal = parse_labels(chunk["result"].get("supply_chain_report", ""))
+                        run.emit("chain_risk", agent=agent, level=risk, signal=signal)
                     run.stats = run.counter.get_stats()
                     run.emit("stats", **run.stats)
                 else:

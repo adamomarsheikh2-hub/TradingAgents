@@ -12,6 +12,7 @@ import * as runs from "./pages/runs.js";
 import * as run from "./pages/run.js";
 import * as agents from "./pages/agents.js";
 import * as system from "./pages/system.js";
+import * as workflow from "./pages/workflow.js";
 import * as inspector from "./components/inspector.js";
 import * as launchDialog from "./components/launch.js";
 
@@ -23,6 +24,7 @@ const ROUTES = [
   [/^#\/runs$/, runs, null, "#/runs"],
   [/^#\/runs\/([\w-]+)$/, run, (m) => ({ id: m[1] }), "#/runs"],
   [/^#\/agents$/, agents, null, "#/agents"],
+  [/^#\/workflow(?:\/([\w-]+))?$/, workflow, (m) => ({ id: m[1] }), "#/workflow"],
   [/^#\/system$/, system, null, "#/system"],
 ];
 
@@ -49,7 +51,7 @@ function softRender() {
 
 function render() {
   const { page, params, tab } = route();
-  if (page === run && params.id && !state.details[params.id]) loadRun(params.id).catch(() => {});
+  if ((page === run || page === workflow) && params.id && !state.details[params.id]) loadRun(params.id).catch(() => {});
   // Keep focus and caret in a filter box across the re-render.
   const active = document.activeElement?.dataset?.input ? document.activeElement : null;
   const caret = active ? [active.id, active.selectionStart] : null;
@@ -113,6 +115,7 @@ document.addEventListener("input", (ev) => {
   if (ev.target.dataset.input === "decision-q") { state.decisionFilter.q = ev.target.value; render(); }
 });
 document.addEventListener("change", async (ev) => {
+  if (ev.target.matches("[data-action=workflow-run]")) { location.hash = `#/workflow/${ev.target.value}`; return; }
   if (ev.target.matches("[data-action=focus-run]")) {
     const id = ev.target.value;
     if (state.details[id]?.sample) return;

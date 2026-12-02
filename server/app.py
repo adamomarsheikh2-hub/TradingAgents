@@ -120,8 +120,58 @@ def list_decisions():
     for run in sorted(manager.runs.values(), key=lambda r: r.created, reverse=True):
         decision = next((e for e in reversed(run.events) if e["type"] == "decision"), None)
         if decision:
-            out.append({**run.summary(), "decision": decision.get("text", ""), "decided": decision["t"]})
+            chain = next((e for e in run.events if e["type"] == "chain_risk"), {})
+            out.append({**run.summary(), "decision": decision.get("text", ""), "decided": decision["t"],
+                        "chain_risk": chain.get("level", ""), "chain_signal": chain.get("signal", "")})
     return out
+
+
+@app.get("/api/chain")
+def chain(ticker: str, as_of: str | None = None, refresh: bool = False):
+    """A traded ticker's supply-chain brief: members' moves, disruption and geopolitical
+    headlines, and the mechanical alarm. Built on first request each day, then cached."""
+    from tradingagents.dataflows.config import run_config
+    from tradingagents.supplychain import chain_for
+    from tradingagents.supplychain.scan import build_brief
+
+    from .trading import market_today
+
+    if chain_for(ticker) is None:
+        raise HTTPException(404, f"no supply chain is mapped for {ticker}")
+    day = as_of or market_today()
+    try:
+        date.fromisoformat(day)
+    except ValueError as exc:
+        raise HTTPException(400, "as_of must be YYYY-MM-DD") from exc
+    with run_config(DEFAULT_CONFIG.copy()):
+        return build_brief(ticker, day, refresh=refresh)
+
+
+@app.get("/api/chains")
+def chains():
+    """Which tickers have a chain, and today's alarm where the scan has run."""
+    import json as _json
+
+    from tradingagents.dataflows.config import run_config
+    from tradingagents.supplychain import CHAINS
+    from tradingagents.supplychain.scan import cache_dir
+
+    from .trading import market_today
+
+    day = market_today()
+    out = {}
+    with run_config(DEFAULT_CONFIG.copy()):
+        folder = cache_dir(day)
+    for t, c in CHAINS.items():
+        path = folder / f"brief_{t}.json"
+        alarm = None
+        if path.exists():
+            try:
+                alarm = _json.loads(path.read_text(encoding="utf-8")).get("alarm")
+            except ValueError:
+                alarm = None
+        out[t] = {"members": len(c.members), "benchmark": c.benchmark, "tiers": c.tiers, "alarm": alarm}
+    return {"date": day, "chains": out}
 
 
 @app.post("/api/runs", status_code=201)

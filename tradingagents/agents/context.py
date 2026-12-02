@@ -187,6 +187,16 @@ def get_instrument_context_from_state(state: Mapping[str, Any]) -> str:
     )
 
 
+def supply_chain_section(state: Mapping[str, Any]) -> str:
+    """The Supply Chain Analyst's report as a labelled section, or "" when it did not run.
+
+    Most runs have it; a run without a mapped chain (or a crypto pair) leaves it
+    out entirely rather than presenting an absent report.
+    """
+    text = (state.get("supply_chain_report") or "").strip()
+    return f"Supply Chain and Geopolitics Report (the traded ticker's suppliers, customers and regions; background, not traded): {text}\n" if text else ""
+
+
 def report_or_absent(text: str, source: str) -> str:
     """An analyst's report, or a marker saying it was never produced.
 

@@ -3,6 +3,7 @@ from tradingagents.agents.context import (
     get_language_instruction,
     opponent_argument_or_opening,
     report_or_absent,
+    supply_chain_section,
 )
 
 
@@ -44,7 +45,7 @@ Resources available:
 Market research report: {market_research_report}
 Social media sentiment report: {sentiment_report}
 Latest world affairs news: {news_report}
-{fundamentals_label}: {fundamentals_report}
+{supply_chain_section(state)}{fundamentals_label}: {fundamentals_report}
 Conversation history of the debate: {history}
 Last bull argument: {current_response}
 Use this information to deliver a compelling bear argument, refute the bull's claims, and engage in a dynamic debate that demonstrates the risks and weaknesses of investing in the {target_label}.

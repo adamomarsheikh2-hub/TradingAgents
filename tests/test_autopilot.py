@@ -68,6 +68,8 @@ def pilot(tmp_path, monkeypatch):
         return [{"symbol": "NVDA", "kind": "ENTER", "status": "sent", "detail": {"event": "entry placed"}}]
 
     monkeypatch.setattr(ap, "execute_plan", fake_execute)
+    # The chain scan fetches prices and news; the cycle tests run without it.
+    monkeypatch.setattr(ap.Autopilot, "_scan_chains", lambda self, tickers, day: {})
 
     def make(now=FRI_AFTER, env=ON, manager=None):
         return ap.Autopilot(manager or FakeManager(), env=env, now=now, sleep=lambda s: None,
@@ -130,3 +132,13 @@ def test_next_run_is_tonight_or_the_next_weekday(pilot):
     assert pilot(now=FRI_BEFORE)[0].next_run().startswith("2026-11-20T16:30")
     assert pilot(now=SAT)[0].next_run().startswith("2026-11-23T16:30")
     assert pilot(env={})[0].next_run() is None
+
+
+@pytest.mark.unit
+def test_tickers_whose_supply_chain_raised_an_alarm_are_analysed_first(pilot, monkeypatch):
+    manager = FakeManager()
+    p, _ = pilot(manager=manager)
+    monkeypatch.setattr(ap.Autopilot, "_scan_chains", lambda self, tickers, day: {"NVDA": "CALM", "AAPL": "ALERT"})
+    p.cycle()
+    assert [t for t, _ in manager.started] == ["AAPL", "NVDA"]
+    assert any("supply chains scanned" in entry["msg"] and "AAPL ALERT" in entry["msg"] for entry in p.state()["log"])

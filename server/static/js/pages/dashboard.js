@@ -5,6 +5,7 @@ import { desk, quotes, lastOf, universe, latestDecision, planFor } from "../desk
 import { esc, usd, price, pct, tone, ago, duration, isoTime } from "../format.js";
 import { panel, pageHead, stats, rating, status, table, spark, empty } from "../ui.js";
 import { KIND } from "./trading.js";
+import { riskBadge } from "../components/chain.js";
 
 export const title = "Dashboard";
 
@@ -58,9 +59,17 @@ function watchlist(tickers) {
     { label: "Chg", cls: "r", cell: (r) => `<span class="${tone(r.q.chg)}">${pct(r.q.chg)}</span>` },
     { label: "3 months", cls: "spark", cell: (r) => spark(r.q.series) },
     { label: "Rating", cell: (r) => rating(r.d?.rating) },
+    { label: "Chain", cell: (r) => chainCell(r.t, r.d) },
     { label: "Decided", cell: (r) => `<span class="muted">${r.d ? esc(r.d.trade_date) : "—"}</span>` },
     { label: "Today's plan", cell: (r) => planCell(r.a) },
   ], rows, { href: (r) => `#/t/${r.t}`, empty: "No symbols yet. Set EXEC_WATCHLIST or run an analysis." });
+}
+
+function chainCell(t, d) {
+  const alarm = desk.chainList?.chains?.[t]?.alarm;
+  const risk = d?.chain_risk;
+  if (!risk && !alarm) return `<span class="muted">—</span>`;
+  return riskBadge(risk) || `<span class="badge ${alarm === "ALERT" ? "neg" : alarm === "WATCH" ? "warn" : ""}" title="Today's chain scan">scan ${esc(alarm.toLowerCase())}</span>`;
 }
 
 function planCell(a) {

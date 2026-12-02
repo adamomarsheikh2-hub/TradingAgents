@@ -5,6 +5,7 @@ import { quotes, lastOf, closeOn } from "../desk.js";
 import { esc, levels, money, dateTime } from "../format.js";
 import { panel, pageHead, rating, ratingTone, seg, table, mix } from "../ui.js";
 import { moveSince } from "./ticker.js";
+import { riskBadge } from "../components/chain.js";
 
 export const title = "Decisions";
 
@@ -41,6 +42,7 @@ export function render() {
       { label: "Stop", cls: "r", cell: (r) => money(r.lv.stop) },
       { label: "Target", cls: "r", cell: (r) => money(r.lv.tp) },
       { label: "R:R", cls: "r", cell: (r) => (r.lv.rr ? r.lv.rr.toFixed(2) : "—") },
+      { label: "Chain risk", cell: (r) => riskBadge(r.chain_risk) || `<span class="muted">—</span>` },
       { label: "Move since", cls: "r", cell: (r) => moveSince(r, closeOn(r.T, r.trade_date), lastOf(r.T).last) },
     ], rows, { href: (r) => `#/runs/${r.id}`, empty: "No decisions match." }), { flush: true })}
     <p class="note mt">Levels are read from the decision text; "—" means it did not state one. Move since compares the trade-date close with the latest close. Research output, not financial advice.</p>`;

@@ -86,6 +86,23 @@ longs: the stop sits **above** the entry and the target **below** it.
 - **Limits:** the same risk, position, leverage and kill-switch limits apply,
   and longs and shorts share one gross-leverage cap.
 
+### 2c. The supply-chain gate
+
+Each mapped ticker (all 12 on the watchlist) has a supply chain: suppliers,
+manufacturers, customers and peers, including foreign listings, plus its
+geopolitical themes (`tradingagents/supplychain/chains.py`). These tickers are
+background only and are never traded. Each run's Supply Chain Analyst reads the
+day's chain scan and ends its report with a risk level, which these rules read:
+
+| Chain risk | New long | New short | Open long |
+|---|---|---|---|
+| LOW, ELEVATED | normal | normal | normal |
+| HIGH | trades at `EXEC_CHAIN_HIGH_SIZE` (50%) of its size | normal | stop tightens to `EXEC_CHAIN_HIGH_TRAIL_ATR` (1.5) ATR under the price |
+| CRITICAL | sit out | normal | closed at market |
+
+`EXEC_CHAIN_GATE=off` keeps the report in the agents' debate but makes these
+rules ignore it. A run with no chain read passes the check.
+
 ## 3. Position size and leverage
 
 Shares = the smallest of:
@@ -146,9 +163,12 @@ With `EXEC_AUTO=on`, every US trading day at `EXEC_AUTO_TIME` (New York time, de
 
 1. **Sync** the broker: new fills, closed trades (their R), and entries unfilled past the TTL are cancelled.
 2. **Plan** the analysis queue (section 1), up to `EXEC_MAX_ANALYSES_PER_DAY`.
-3. **Analyse** each name in turn, waiting for any run started by hand to finish first.
-4. **Re-plan** with the fresh decisions and **send** every order.
-5. Only then mark the analysed names as reviewed, so today's calls are acted on before they count as "seen".
+3. **Scan the supply chains** (code only, no model): every chain member's moves against its sector,
+   disruption headlines and geopolitical headlines, cached for the day. Tickers whose scan raised an
+   alarm (a 3σ drop or severe headlines at several suppliers) are analysed first.
+4. **Analyse** each name in turn, waiting for any run started by hand to finish first.
+5. **Re-plan** with the fresh decisions and **send** every order.
+6. Only then mark the analysed names as reviewed, so today's calls are acted on before they count as "seen".
 
 Weekends and market holidays (from Alpaca's calendar) are skipped. A restart mid-cycle resumes the same evening. A failing broker is retried at most 3 times a day. The Execution page shows the autopilot's state, next run, last cycle and log.
 

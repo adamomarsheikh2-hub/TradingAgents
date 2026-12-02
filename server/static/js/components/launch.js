@@ -3,7 +3,7 @@ import { state, launch } from "../store.js";
 import { esc } from "../format.js";
 
 let open = false, busy = false, error = null, preset = "";
-const ANALYSTS = [["market", "Market"], ["news", "News"], ["social", "Sentiment"], ["fundamentals", "Fundamentals"]];
+const ANALYSTS = [["market", "Market"], ["news", "News"], ["social", "Sentiment"], ["fundamentals", "Fundamentals"], ["supply_chain", "Supply chain"]];
 
 export const isOpen = () => open;
 export function show(ticker = "") { open = true; error = null; preset = ticker; }
@@ -24,7 +24,7 @@ export function render() {
       </div></fieldset>
       ${state.config?.password_required ? `<label class="field"><span>Password</span><input class="input" type="password" name="password" value="${esc(state.password)}" required></label>` : ""}
       ${error ? `<div class="alert">${esc(error)}</div>` : ""}
-      <p class="note">A full run takes 10 to 30 minutes and uses model credits. Crypto skips the fundamentals analyst.</p>
+      <p class="note">A full run takes 10 to 30 minutes and uses model credits. Crypto skips the fundamentals analyst; tickers without a mapped supply chain skip that analyst.</p>
     </div>
     <footer><button type="button" class="btn" data-action="close-launch">Cancel</button><button class="btn primary" ${busy ? "disabled" : ""}>${busy ? "Starting…" : "Start run"}</button></footer>
   </form>`;

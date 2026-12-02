@@ -56,6 +56,7 @@ class Decision:
     text: str
     trade_date: str                  # the date the analysis was for
     run_id: str = ""
+    chain_risk: str = ""             # Supply Chain Analyst: LOW | ELEVATED | HIGH | CRITICAL, "" when it did not run
 
 
 @dataclass(frozen=True)

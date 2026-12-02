@@ -90,6 +90,19 @@ def evaluate_entry(decision: Decision, market: Market, account: Account, policy:
         "halted: reset by hand" if account.halted else f"{max(0, dd):.2f}% below peak (limit {policy.max_drawdown_pct:g}%)")
     add("open positions", len(account.positions) < policy.max_open_positions, f"{len(account.positions)} of {policy.max_open_positions}")
 
+    # The supply chain: only limits longs. A short on a disrupted chain is the trade working.
+    chain = (decision.chain_risk or "").upper()
+    if direction == "long" and policy.chain_gate and chain == "CRITICAL":
+        add("supply chain", False, "CRITICAL supply-chain risk: no new longs")
+    elif direction == "long" and policy.chain_gate and chain == "HIGH":
+        weight *= policy.chain_high_size
+        add("supply chain", True, f"HIGH supply-chain risk: long trades at {policy.chain_high_size:.0%} of its size ({weight:.0%} overall)")
+    elif chain:
+        add("supply chain", True, f"{chain} supply-chain risk" + ("" if direction != "short" else ": does not limit shorts")
+            + ("" if policy.chain_gate else " (gate off)"))
+    else:
+        add("supply chain", True, "no supply-chain read for this ticker")
+
     if not direction:
         add("position size", False, "0 shares")
         return Action(SIT_OUT, decision.ticker, f"Sit out: {', '.join(c.rule for c in checks if not c.ok)}", 0, None, checks)

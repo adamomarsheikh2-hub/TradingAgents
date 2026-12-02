@@ -33,7 +33,9 @@ def latest_decisions(manager) -> dict[str, Decision]:
     for run in sorted(manager.runs.values(), key=lambda r: r.created):
         d = next((e for e in reversed(run.events) if e["type"] == "decision"), None)
         if d:
-            latest[run.ticker] = Decision(run.ticker, str(d.get("rating") or "").upper(), d.get("text", ""), run.trade_date, run.id)
+            chain = next((e.get("level") or "" for e in run.events if e["type"] == "chain_risk"), "")
+            latest[run.ticker] = Decision(run.ticker, str(d.get("rating") or "").upper(), d.get("text", ""), run.trade_date, run.id,
+                                          chain_risk=chain)
     return latest
 
 

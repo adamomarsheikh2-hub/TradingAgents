@@ -43,6 +43,13 @@ ANALYST_NODE_SPECS: dict[str, AnalystNodeSpec] = {
         report_key="fundamentals_report",
         tools=fundamentals_analyst.TOOLS,
     ),
+    "supply_chain": AnalystNodeSpec(
+        # Reads the daily chain brief (suppliers, customers, geopolitics) built
+        # by code before calling the model, so it has no tools.
+        key="supply_chain",
+        agent_node="Supply Chain Analyst",
+        report_key="supply_chain_report",
+    ),
 }
 
 

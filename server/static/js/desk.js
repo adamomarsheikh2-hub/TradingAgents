@@ -4,9 +4,9 @@
 import { api } from "./api.js";
 import { state, changed } from "./store.js";
 
-export const desk = { plan: null, broker: null, auto: null, equity: null, quotes: {}, prices: {}, errors: {} };
+export const desk = { plan: null, broker: null, auto: null, equity: null, quotes: {}, prices: {}, chains: {}, chainList: null, errors: {} };
 
-const SOURCES = { plan: api.plan, broker: api.broker, auto: api.autopilot, equity: api.equity };
+const SOURCES = { plan: api.plan, broker: api.broker, auto: api.autopilot, equity: api.equity, chainList: api.chains };
 const busy = new Set();
 
 export function refresh(keys = Object.keys(SOURCES)) {
@@ -44,6 +44,20 @@ export function prices(ticker) {
   }
   return got;
 }
+
+// A ticker's supply-chain brief: undefined until asked, "loading", the brief, or {error}.
+export function chain(ticker) {
+  const got = desk.chains[ticker];
+  if (got === undefined) {
+    desk.chains[ticker] = "loading";
+    api.chain(ticker).then((b) => { desk.chains[ticker] = b; })
+      .catch((e) => { desk.chains[ticker] = { error: e.message }; })
+      .finally(changed);
+    return null;
+  }
+  return got;
+}
+export const hasChain = (t) => !!desk.chainList?.chains?.[t];
 
 // Last close and day change from a quote series.
 export function lastOf(ticker) {

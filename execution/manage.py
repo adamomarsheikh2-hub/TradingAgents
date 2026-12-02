@@ -61,6 +61,11 @@ def review_position(pos: Position, market: Market, policy: Policy, decision: Dec
             qty = max(1, int(pos.qty // 2))
             return [Action(TRIM, pos.ticker, f"New {rating} call against the {pos.side}: close half ({qty})", qty,
                            close(qty, f"{rating.lower()} rating"), [state])]
+        # The supply chain breaking under a long: get out before it shows in the price.
+        chain = (decision.chain_risk or "").upper()
+        if long and policy.chain_gate and chain == "CRITICAL":
+            return [Action(EXIT, pos.ticker, f"CRITICAL supply-chain risk under the long: close at market ({r_now:+.2f}R)", pos.qty,
+                           close(pos.qty, "supply-chain risk"), [state])]
 
     actions: list[Action] = []
     # 3. Target reached: bank part, let the rest trail.
@@ -69,8 +74,14 @@ def review_position(pos: Position, market: Market, policy: Policy, decision: Dec
         actions.append(Action(TRIM, pos.ticker, f"Target {pos.target:.2f} reached: close {qty} ({policy.scale_out_pct:g}%), trail the rest", qty,
                               close(qty, "target"), [state]))
 
-    # 4. Tighten the stop: breakeven at +1R, then an ATR trail behind the best price.
+    # 4. Tighten the stop: breakeven at +1R, then an ATR trail behind the best price,
+    #    and closer still while the supply chain is at HIGH risk under a long.
     new_stop, why = pos.stop, ""
+    chain_high = bool(long and policy.chain_gate and decision and (decision.chain_risk or "").upper() == "HIGH")
+    if chain_high and market.atr:
+        tight = price - policy.chain_high_trail_atr * market.atr
+        if tight > new_stop:
+            new_stop, why = tight, f"HIGH supply-chain risk: {policy.chain_high_trail_atr:g} ATR under the price"
     if r_best >= policy.breakeven_at_r and (pos.avg_price - new_stop) * s > 0:
         new_stop, why = pos.avg_price, f"breakeven after +{r_best:.2f}R"
     if market.atr and ((new_stop - pos.avg_price) * s >= 0 or pos.scaled_out):
