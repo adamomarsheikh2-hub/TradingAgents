@@ -77,7 +77,8 @@ class Check:
 
 # Action kinds, in the order a day's plan is carried out.
 EXIT, TRIM, MOVE_STOP, ENTER, HOLD, REANALYSE, SIT_OUT = "EXIT", "TRIM", "MOVE_STOP", "ENTER", "HOLD", "REANALYSE", "SIT_OUT"
-ORDER = {EXIT: 0, TRIM: 1, MOVE_STOP: 2, ENTER: 3, HOLD: 4, REANALYSE: 5, SIT_OUT: 6}
+CANCEL, WORKING = "CANCEL", "WORKING"   # an unfilled entry order: withdrawn, or left working
+ORDER = {EXIT: 0, TRIM: 1, MOVE_STOP: 2, CANCEL: 3, ENTER: 4, WORKING: 5, HOLD: 6, REANALYSE: 7, SIT_OUT: 8}
 
 
 @dataclass

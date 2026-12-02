@@ -136,6 +136,21 @@ class AlpacaBroker:
             params["symbols"] = symbol
         return self._call("GET", "/v2/orders", params=params) or []
 
+    def working_entries(self) -> dict[str, dict]:
+        """This system's unfilled entry orders by symbol, with their stop and target legs."""
+        out = {}
+        for o in self._call("GET", "/v2/orders", params={"status": "open", "nested": "true", "limit": 500}) or []:
+            if not is_entry(o):
+                continue
+            legs = o.get("legs") or []
+            stop = next((_f(leg.get("stop_price")) for leg in legs if leg.get("type") in ("stop", "stop_limit")), None)
+            target = next((_f(leg.get("limit_price")) for leg in legs if leg.get("type") == "limit"), None)
+            placed = datetime.fromisoformat(o["created_at"].replace("Z", "+00:00")).astimezone(MARKET_TZ).date().isoformat()
+            out[o["symbol"]] = {"id": o["id"], "symbol": o["symbol"], "direction": "long" if o.get("side") == "buy" else "short",
+                                "qty": abs(_f(o.get("qty"))), "limit": _f(o.get("limit_price")) or None,
+                                "stop": stop, "target": target, "placed": placed}
+        return out
+
     def account(self) -> Account:
         a = self._call("GET", "/v2/account")
         held = self._call("GET", "/v2/positions") or []

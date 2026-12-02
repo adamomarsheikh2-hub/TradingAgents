@@ -1,14 +1,15 @@
 """Carry out a day's plan on a broker: the only place orders are sent from.
 
-Actions run in plan order (exits and trims before stop moves before entries).
+Actions run in plan order (exits and trims, stop moves, cancels, then entries).
 An entry is skipped when an order for the name is already open, so running
-the plan twice in a day never doubles a position. A failed order is recorded
+the plan twice in a day never doubles a position, unless the plan replaces
+that order, in which case the old one is cancelled first. A failed order is recorded
 and the rest of the plan still runs.
 """
 
-from .models import ENTER, EXIT, MOVE_STOP, TRIM
+from .models import CANCEL, ENTER, EXIT, MOVE_STOP, TRIM
 
-SENDS = {EXIT, TRIM, MOVE_STOP, ENTER}
+SENDS = {EXIT, TRIM, MOVE_STOP, CANCEL, ENTER}
 
 
 def execute_plan(broker, plan: dict) -> list[dict]:
@@ -22,6 +23,16 @@ def execute_plan(broker, plan: dict) -> list[dict]:
         if action["kind"] not in SENDS or not action.get("order"):
             continue
         order = {**action["order"], "symbol": action["order"].get("symbol", action["ticker"])}
+        if action["kind"] == CANCEL or (action["kind"] == ENTER and order.get("replace") and order["symbol"] in pending):
+            try:
+                gone = broker.cancel_entries([order["symbol"]], order.get("reason") or action.get("summary", ""))
+                pending.discard(order["symbol"])
+                if action["kind"] == CANCEL:
+                    results.append({"symbol": order["symbol"], "kind": CANCEL, "status": "sent", "detail": f"cancelled {len(gone)} working entry"})
+                    continue
+            except Exception as exc:   # a failed cancel must not place a second entry beside the first
+                results.append({"symbol": order["symbol"], "kind": action["kind"], "status": "failed", "detail": f"cancel failed: {exc}"})
+                continue
         if action["kind"] == ENTER and order["symbol"] in pending:
             results.append({"symbol": order["symbol"], "kind": ENTER, "status": "skipped", "detail": "an entry order is already open"})
             continue

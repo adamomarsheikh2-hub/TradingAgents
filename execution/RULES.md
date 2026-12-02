@@ -86,6 +86,39 @@ longs: the stop sits **above** the entry and the target **below** it.
 - **Limits:** the same risk, position, leverage and kill-switch limits apply,
   and longs and shorts share one gross-leverage cap.
 
+### 2b-2. What the agents are told
+
+Before every run the server reads the broker and tells the Trader, the risk
+analysts and the Portfolio Manager what the account holds (equity, buying
+power, the position in this ticker, working entry orders) and exactly how each
+rating will be executed for that position:
+
+| Position | Buy | Overweight | Hold | Underweight | Sell |
+|---|---|---|---|---|---|
+| Flat | long, full size | long, 75% | no trade | short, 75% | short, full size |
+| Long | keep | keep | keep | sell half | close |
+| Short | cover all | cover half | keep | keep | keep |
+
+So a rating is a decision for this account, not advice for every kind of
+holder. (Without it the model hedged: "trim if you hold it, stay flat if not",
+rated Underweight, and the rules shorted.)
+
+### 2b-3. Working entry orders
+
+An entry order that has not filled counts against every cap (positions,
+leverage, sector, net exposure) as if it had. Each day's plan re-decides it:
+kept when today's call agrees, replaced (cancel, then the new order) when the
+levels or size changed, cancelled when today's call no longer enters, and left
+working while today's analysis is still pending.
+
+### 2b-4. One-way caps
+
+- `EXEC_MAX_NET_EXPOSURE_PCT` (60): longs minus shorts, at entry prices, stays
+  within this % of equity either way; an entry is sized down to fit.
+- `EXEC_MAX_PER_SECTOR` (3): at most this many same-direction positions per
+  sector (the ticker's supply-chain benchmark ETF: SMH, XLK, XLC, XLY, XLF,
+  XLV, XLE). Entries are taken best reward : risk first.
+
 ### 2c. The supply-chain gate
 
 Each mapped ticker (all 12 on the watchlist) has a supply chain: suppliers,

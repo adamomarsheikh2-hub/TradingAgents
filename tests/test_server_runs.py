@@ -37,7 +37,11 @@ def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkey
     model = ScriptedModel(structured=True)
     monkeypatch.setattr(trading_graph, "create_tier_client", lambda config, tier, **k: _Client(model))
 
-    manager = server_runs.RunManager(tmp_path / "runs")
+    class Ctx:
+        def render(self, ticker):
+            return f"Portfolio at the analysis date: no current position in {ticker} (flat)."
+
+    manager = server_runs.RunManager(tmp_path / "runs", context_for=Ctx)
     run = server_runs.Run(id="t", ticker="NVDA", trade_date=TRADE_DATE,
                           analysts=list(server_runs.ANALYST_KEYS))
     manager._execute(run, "stock")
@@ -53,6 +57,9 @@ def test_a_run_streams_every_agent_and_ends_with_a_saved_report(tmp_path, monkey
             "Bull Researcher", "Bear Researcher", "Research Manager", "Trader",
             "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst",
             "Portfolio Manager", "Supply Chain Analyst"} <= done
+    # The decision agents were told the account, and the page can show what they were told.
+    told = [e for e in run.events if e["type"] == "account_context"]
+    assert told and "no current position in NVDA (flat)" in told[0]["text"]
     # The Supply Chain Analyst's closing labels reach the plan as their own event.
     chain = [e for e in run.events if e["type"] == "chain_risk"]
     assert len(chain) == 1 and chain[0]["level"] in ("LOW", "ELEVATED", "HIGH", "CRITICAL")

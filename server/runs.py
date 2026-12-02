@@ -112,8 +112,11 @@ def _text(message) -> str:
 class RunManager:
     """Holds every run, finished ones kept on disk across restarts; runs one at a time."""
 
-    def __init__(self, store_dir: str | Path | None = None):
+    def __init__(self, store_dir: str | Path | None = None, context_for=None):
         self.runs: dict[str, Run] = {}
+        # Called at the start of each run for the live account the decision
+        # agents are told about (an object with render(ticker)), or None.
+        self.context_for = context_for
         self._lock = threading.Lock()
         self.store = Path(store_dir or Path(DEFAULT_CONFIG["results_dir"]) / "runs")
         self._load()
@@ -177,7 +180,10 @@ class RunManager:
         try:
             graph = TradingAgentsGraph(run.analysts, config=config, callbacks=[counter])
             with run_config(graph.config):
-                state = graph.create_run_state(run.ticker, run.trade_date, asset_type)
+                portfolio = self._account()
+                state = graph.create_run_state(run.ticker, run.trade_date, asset_type, portfolio=portfolio)
+                run.emit("account_context", text=state.get("portfolio_context", "") or
+                         "Not available: the broker could not be read, so the agents were told the account is unknown.")
                 limits = graph.propagator.get_graph_args(callbacks=[counter])["config"]
                 final_state = self._stream(run, graph, state, limits)
             graph.record_decision(run.ticker, run.trade_date, final_state)
@@ -251,6 +257,15 @@ class RunManager:
                     if text:
                         run.emit("message", agent=agent, text=text[:SNIPPET])
         return final_state
+
+    def _account(self):
+        if not self.context_for:
+            return None
+        try:
+            return self.context_for()
+        except Exception as exc:   # the analysis goes on without the account
+            logger.warning("account context unavailable: %s", exc)
+            return None
 
     @staticmethod
     def _outputs(result) -> dict:

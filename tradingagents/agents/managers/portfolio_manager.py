@@ -64,7 +64,7 @@ def create_portfolio_manager(llm):
 
 ---
 
-**Rating Scale** (use exactly one):
+**Rating Scale** (use exactly one; when the portfolio context above says how each rating is executed for this account, that is what your rating will do, so rate for that account):
 - **Buy**: Strong conviction to enter or add to position
 - **Overweight**: Favorable outlook, gradually increase exposure
 - **Hold**: Maintain current position, no action needed

@@ -45,8 +45,10 @@ autopilot = None
 def start_autopilot():
     """The nightly cycle runs in this process; it acts only when EXEC_AUTO=on."""
     global autopilot
+    from .account_context import account_context
     from .autopilot import Autopilot
 
+    manager.context_for = account_context   # every run is told the live account and how ratings execute
     autopilot = Autopilot(manager)
     autopilot.start()
 

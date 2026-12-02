@@ -55,7 +55,7 @@ function cycle() {
   const queue = find(/^analysis queue:/);
   const scanned = find(/^supply chains scanned|^supply-chain scan failed/);
   const started = entries.filter((l) => /: analysis started/.test(l.msg));
-  const orders = entries.filter((l) => /^(ENTER|EXIT|TRIM|MOVE_STOP) /.test(l.msg));
+  const orders = entries.filter((l) => /^(ENTER|EXIT|TRIM|MOVE_STOP|CANCEL) /.test(l.msg));
   const st = (done, running) => (done ? "done" : running ? "working" : live ? "pending" : "skipped");
 
   const analyses = started.map((l) => {
@@ -162,7 +162,18 @@ function runSteps(run) {
     </li>`;
   }).join("");
 
-  return `<ol class="wf-stages">${stages}${afterRun(run)}</ol>`;
+  return `<ol class="wf-stages">${accountStep(run)}${stages}${afterRun(run)}</ol>`;
+}
+
+// What the decision agents were told about the account before they started.
+function accountStep(run) {
+  const e = (run.events || []).find((x) => x.type === "account_context");
+  const body = e ? `<div class="wf-detail"><pre class="ctx">${esc(e.text)}</pre></div>` : "";
+  return `<li class="wf-stage"><div class="wf-stage-head"><span class="wf-icon s-${e ? "done" : "skipped"}">${ICON[e ? "done" : "skipped"]}</span>
+      <b>0 · Account snapshot</b><span class="note">Read from the broker before the agents start: what is held, working orders, and exactly how each rating will be executed for this account.</span></div>
+    <ol class="wf">${step({ n: "", name: "Told to the Trader, risk analysts and Portfolio Manager", status: e ? "done" : "skipped",
+      desc: e ? esc(clip(e.text.split("\n").filter((l) => l.startsWith("- ")).slice(0, 2).join(" · ").replace(/- /g, ""), 160)) : "Runs before this change were not told the account.",
+      time: e ? clock(e.t).slice(0, 8) : "", detail: body })}</ol></li>`;
 }
 
 function detail(s, meta) {
@@ -186,7 +197,7 @@ function afterRun(run) {
   const isLatest = latest && latest.id === run.id;
   const action = isLatest ? planFor(String(run.ticker).toUpperCase()) : null;
   const k = action ? KIND[action.kind] || { label: action.kind, cls: "" } : null;
-  const ordersLog = (desk.auto?.log || []).filter((l) => new RegExp(`^(ENTER|EXIT|TRIM|MOVE_STOP) ${run.ticker}:`).test(l.msg) && l.at.slice(0, 10) >= run.trade_date);
+  const ordersLog = (desk.auto?.log || []).filter((l) => new RegExp(`^(ENTER|EXIT|TRIM|MOVE_STOP|CANCEL) ${run.ticker}:`).test(l.msg) && l.at.slice(0, 10) >= run.trade_date);
   const failed = run.status === "error";
   const decision = step({
     n: "", name: "Final decision", status: d ? "done" : failed ? "error" : "pending",

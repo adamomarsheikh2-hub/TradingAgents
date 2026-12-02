@@ -46,7 +46,12 @@ def risk_budget(account: Account, policy: Policy) -> tuple[float, str]:
     return account.equity * pct / 100, f"{pct:.2f}% of equity"
 
 
-def size(fill: float, stop: float, weight: float, account: Account, policy: Policy) -> tuple[int, list[str]]:
+def net_exposure(account: Account) -> float:
+    """Longs minus shorts, at entry prices."""
+    return sum(p.sign * p.qty * p.avg_price for p in account.positions)
+
+
+def size(fill: float, stop: float, weight: float, account: Account, policy: Policy, direction: str = "long") -> tuple[int, list[str]]:
     """Shares: the smallest of the risk, position, leverage and buying-power limits.
 
     ``fill`` is the worst price the entry order can fill at (its limit), so the
@@ -60,12 +65,17 @@ def size(fill: float, stop: float, weight: float, account: Account, policy: Poli
         f"leverage cap {policy.leverage_cap:g}x": math.floor(max(0.0, account.equity * policy.leverage_cap - account.gross_exposure) / fill),
         "buying power": math.floor(account.buying_power / fill),
     }
+    if policy.max_net_exposure_pct:
+        s = 1 if direction == "long" else -1
+        room = account.equity * policy.max_net_exposure_pct / 100 - s * net_exposure(account)
+        limits[f"net exposure cap {policy.max_net_exposure_pct:g}% of equity"] = math.floor(max(0.0, room) / fill)
     qty = max(0, min(limits.values()))
     binding = min(limits, key=limits.get)
     return qty, [f"{name}: {n} shares" for name, n in limits.items()] + [f"binding: {binding}"]
 
 
-def evaluate_entry(decision: Decision, market: Market, account: Account, policy: Policy) -> Action:
+def evaluate_entry(decision: Decision, market: Market, account: Account, policy: Policy,
+                   sector_of: dict[str, str] | None = None) -> Action:
     rating = decision.rating.upper()
     checks: list[Check] = []
     add = lambda rule, ok, detail: checks.append(Check(rule, bool(ok), detail))  # noqa: E731
@@ -103,6 +113,13 @@ def evaluate_entry(decision: Decision, market: Market, account: Account, policy:
     else:
         add("supply chain", True, "no supply-chain read for this ticker")
 
+    # Sector cap: correlated names on the same side are one bet, not several.
+    sector = (sector_of or {}).get(decision.ticker)
+    if direction and sector and policy.max_per_sector:
+        same = [p.ticker for p in account.positions if p.side == direction and (sector_of or {}).get(p.ticker) == sector]
+        add("sector cap", len(same) < policy.max_per_sector,
+            f"{len(same)} {direction}(s) in {sector}{': ' + ', '.join(same) if same else ''} (limit {policy.max_per_sector})")
+
     if not direction:
         add("position size", False, "0 shares")
         return Action(SIT_OUT, decision.ticker, f"Sit out: {', '.join(c.rule for c in checks if not c.ok)}", 0, None, checks)
@@ -128,7 +145,7 @@ def evaluate_entry(decision: Decision, market: Market, account: Account, policy:
         # open unless the stock gaps further than the rules let it chase.
         limit = lv.entry if stated else market.price * (1 + s * policy.max_chase_pct / 100)
 
-    qty, sizing = size(limit, lv.stop, weight, account, policy) if have else (0, [])
+    qty, sizing = size(limit, lv.stop, weight, account, policy, direction) if have else (0, [])
     add("position size", qty >= 1, f"{qty} shares" + (f" · {'; '.join(sizing)}" if sizing else ""))
 
     if all(c.ok for c in checks):

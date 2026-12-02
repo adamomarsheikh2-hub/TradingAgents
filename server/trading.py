@@ -53,12 +53,26 @@ def markets_for(tickers, policy, today: str) -> tuple[dict[str, Market], list[st
     return markets, missing
 
 
+def sectors(tickers) -> dict[str, str]:
+    """Each ticker's sector, from its supply-chain map's benchmark ETF (SMH, XLK, XLC, ...)."""
+    from tradingagents.supplychain import chain_for
+
+    out = {}
+    for t in tickers:
+        c = chain_for(t)
+        if c:
+            out[t] = c.benchmark
+    return out
+
+
 def build_plan(manager, policy, broker, today: str | None = None) -> dict:
     today = today or market_today()
     account = broker.account()
     latest = latest_decisions(manager)
-    markets, missing = markets_for(set(latest) | {p.ticker for p in account.positions}, policy, today)
-    result = daily_plan(account, latest, markets, policy, today)
+    working = broker.working_entries() if hasattr(broker, "working_entries") else {}
+    tickers = set(latest) | {p.ticker for p in account.positions} | set(working)
+    markets, missing = markets_for(tickers, policy, today)
+    result = daily_plan(account, latest, markets, policy, today, working=working, sector_of=sectors(tickers))
     result["missing_prices"] = missing
     result["prices"] = {t: m.price for t, m in markets.items()}
     result["account"] = {"equity": account.equity, "buying_power": account.buying_power, "peak_equity": account.peak_equity,

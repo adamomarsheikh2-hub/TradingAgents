@@ -9,8 +9,9 @@ export const title = "Trading";
 export const KIND = {
   ENTER: { label: "Enter", cls: "info" }, EXIT: { label: "Exit", cls: "neg" }, TRIM: { label: "Trim", cls: "warn" },
   MOVE_STOP: { label: "Move stop", cls: "" }, HOLD: { label: "Hold", cls: "" }, REANALYSE: { label: "Re-analyse", cls: "" },
-  SIT_OUT: { label: "Sit out", cls: "" },
+  SIT_OUT: { label: "Sit out", cls: "" }, WORKING: { label: "Working", cls: "info" }, CANCEL: { label: "Cancel", cls: "warn" },
 };
+const dirWord = (a) => (a.order?.direction === "short" ? "Short" : a.order?.direction === "long" ? "Long" : "");
 
 export function render() {
   const b = desk.broker, plan = desk.plan, auto = desk.auto;
@@ -38,6 +39,8 @@ function strip(b, plan, auto) {
     { k: "Buying power", v: usd(b?.buying_power, 0) },
     { k: "Market", v: b && "market_open" in b ? (b.market_open ? "Open" : "Closed") : "—", s: b && !b.market_open && b.next_open ? `Opens ${esc(isoTime(b.next_open))}` : "" },
     { k: "Leverage after plan", v: plan ? `${plan.exposure.leverage_after ?? 0}×` : "—", s: plan ? `Cap ${plan.policy.leverage_cap}×` : "" },
+    { k: "Net exposure after plan", v: plan?.exposure?.net_after != null ? usd(plan.exposure.net_after, 0) : "—",
+      tone: plan?.exposure?.net_after < 0 ? "neg" : "", s: plan?.policy?.max_net_exposure_pct ? `Cap ±${plan.policy.max_net_exposure_pct}% of equity` : "No cap" },
     { k: "Autopilot", v: auto ? (auto.enabled ? "On" : "Off") : "—", tone: auto?.enabled ? "pos" : "", s: auto?.enabled ? `Next ${esc(isoTime(auto.next_run))}` : "Set EXEC_AUTO=on" },
   ]);
 }
@@ -70,7 +73,7 @@ function orders(b) {
 
 function planAside(plan) {
   const n = (k) => plan.actions.filter((a) => a.kind === k).length;
-  return `${n("ENTER")} entries · ${n("EXIT") + n("TRIM")} exits · ${n("SIT_OUT")} sit-outs`;
+  return `${n("ENTER")} entries · ${n("WORKING")} working · ${n("CANCEL")} cancels · ${n("EXIT") + n("TRIM")} exits · ${n("SIT_OUT")} sit-outs`;
 }
 
 function planTable(plan) {
@@ -78,12 +81,14 @@ function planTable(plan) {
   if (!plan) return empty("Running today's rules…");
   const rows = plan.actions;
   const t = table([
-    { label: "Action", cell: (a) => { const k = KIND[a.kind] || { label: a.kind, cls: "" }; return `<span class="badge ${k.cls}">${esc(a.kind === "ENTER" && a.order?.direction === "short" ? "Short" : k.label)}</span>`; } },
+    { label: "Action", cell: (a) => { const k = KIND[a.kind] || { label: a.kind, cls: "" };
+      const text = a.kind === "ENTER" ? (a.order?.replace ? `Replace · ${dirWord(a)}` : dirWord(a) || k.label) : a.kind === "WORKING" ? `Working · ${dirWord(a)}` : k.label;
+      return `<span class="badge ${k.cls}">${esc(text)}</span>`; } },
     { label: "Symbol", cell: (a) => `<a class="sym" href="#/t/${esc(a.ticker)}">${esc(a.ticker)}</a>` },
     { label: "Qty", cls: "r", cell: (a) => (a.order?.qty != null ? num(a.order.qty) : "—") },
-    { label: "Entry", cls: "r", cell: (a) => (a.order?.entry ? price(a.order.entry.price) : "—") },
+    { label: "Entry", cls: "r", cell: (a) => (a.order?.entry ? price(a.order.entry.price) : a.order?.limit ? price(a.order.limit) : "—") },
     { label: "Stop", cls: "r", cell: (a) => (a.order?.stop_loss ? price(a.order.stop_loss) : a.order?.stop ? price(a.order.stop) : "—") },
-    { label: "Target", cls: "r", cell: (a) => (a.order?.take_profit ? price(a.order.take_profit) : "—") },
+    { label: "Target", cls: "r", cell: (a) => (a.order?.take_profit ? price(a.order.take_profit) : a.order?.target ? price(a.order.target) : "—") },
     { label: "Risk", cls: "r", cell: (a) => (a.order?.risk ? usd(a.order.risk, 0) : "—") },
     { label: "Value", cls: "r", cell: (a) => (a.order?.value ? usd(a.order.value, 0) : "—") },
     { label: "Why", cls: "wrap", cell: (a) => checks(a) },
@@ -141,7 +146,9 @@ function policy(p) {
     ["Max chase", `${p.max_chase_pct}%`],
     ["Entry expires", `${p.entry_ttl_days} trading days`],
     ["Decision max age", `${p.max_decision_age_days} days`],
-    ["Max positions", `${p.max_open_positions}`],
+    ["Max positions", `${p.max_open_positions} (working entry orders count)`],
+    ["Net exposure cap", p.max_net_exposure_pct ? `±${p.max_net_exposure_pct}% of equity, longs minus shorts` : "Off"],
+    ["Sector cap", p.max_per_sector ? `${p.max_per_sector} same-direction positions per sector` : "Off"],
     ["Leverage cap", `${p.leverage_cap}× ${p.allow_margin ? "(margin)" : "(cash)"}`],
     ["Shorting", p.allow_short ? "Allowed" : "Off"],
     ["Daily loss stop", `${p.max_daily_loss_pct}%`],

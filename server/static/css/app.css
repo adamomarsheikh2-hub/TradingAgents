@@ -377,3 +377,5 @@ details.inline > summary:hover { color: var(--text); }
   .wf-n, .wf-time { display: none; }
   .wf-detail, .wf-sub { padding-left: 14px; }
 }
+
+.ctx { margin: 0; white-space: pre-wrap; font: 12.5px/1.55 var(--mono); color: var(--text-2); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }

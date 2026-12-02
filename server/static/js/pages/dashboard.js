@@ -76,7 +76,7 @@ function planCell(a) {
   if (!a) return `<span class="muted">—</span>`;
   const k = KIND[a.kind] || { label: a.kind, cls: "" };
   const short = a.order?.direction === "short";
-  const text = a.kind === "ENTER" ? `${short ? "Short" : "Buy"} ${a.order.qty}` : k.label;
+  const text = a.kind === "ENTER" ? `${short ? "Short" : "Buy"} ${a.order.qty}` : a.kind === "WORKING" ? `${short ? "Short" : "Buy"} ${a.order.qty} working` : k.label;
   return `<span class="badge ${k.cls}" title="${esc(a.summary)}">${esc(text)}</span>`;
 }
 
