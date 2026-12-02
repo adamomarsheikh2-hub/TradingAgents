@@ -234,6 +234,27 @@ class AlpacaBroker:
             self._save(s)
 
     # --------------------------------------------------------------- orders
+    def cancel_entries(self, symbols=None, reason: str = "cancelled") -> list[str]:
+        """Cancel this system's unfilled entry orders (their stop and target legs go with them).
+
+        ``symbols`` limits it to those names; None cancels every working entry.
+        Positions already held and their protective orders are left alone.
+        """
+        wanted = {s.upper() for s in symbols} if symbols else None
+        held = {p["symbol"] for p in (self._call("GET", "/v2/positions") or [])}
+        s = self._state()
+        done = []
+        for o in self.open_orders():
+            if not is_entry(o) or (wanted is not None and o["symbol"] not in wanted):
+                continue
+            self._call("DELETE", f"/v2/orders/{o['id']}")
+            if o["symbol"] not in held:
+                s["positions"].pop(o["symbol"], None)
+            self._log(s, {"event": "cancelled entry", "symbol": o["symbol"], "order": o["id"], "reason": reason})
+            done.append(o["symbol"])
+        self._save(s)
+        return done
+
     def _cancel_symbol(self, symbol: str) -> int:
         n = 0
         for o in self.open_orders(symbol):

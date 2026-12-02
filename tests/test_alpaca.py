@@ -233,3 +233,18 @@ def test_status_lists_positions_and_flattened_order_legs(alpaca):
     assert pos["NVDA"]["side"] == "long" and pos["NVDA"]["price"] == 215
     legs = [(o["symbol"], o["type"], o["entry"], o["limit"], o["stop"]) for o in s["orders"]]
     assert ("AMD", "limit", True, 460, None) in legs and ("AMD", "stop", False, None, 440) in legs
+
+
+@pytest.mark.unit
+def test_cancel_entries_cancels_only_this_systems_unfilled_entries(alpaca):
+    fake, broker = alpaca
+    fake.hold("NVDA", 47, 211.0, 215.0)
+    fake.stop_order("NVDA", 47, 205.0)                     # protects a held position: kept
+    now = datetime.now(UTC).isoformat()
+    fake.orders["e1"] = {"id": "e1", "symbol": "MSFT", "side": "sell", "type": "limit", "qty": "36", "client_order_id": "ta-MSFT-1", "created_at": now}
+    fake.orders["e2"] = {"id": "e2", "symbol": "AMD", "side": "sell", "type": "limit", "qty": "16", "client_order_id": "ta-AMD-1", "created_at": now}
+    fake.orders["m"] = {"id": "m", "symbol": "TSLA", "side": "buy", "type": "limit", "qty": "1", "client_order_id": "manual", "created_at": now}
+    assert broker.cancel_entries(["msft"]) == ["MSFT"] and "e2" in fake.orders
+    assert sorted(broker.cancel_entries()) == ["AMD"]
+    assert "m" in fake.orders and any(o["type"] == "stop" for o in fake.orders.values())
+    assert broker.journal()[-1]["event"] == "cancelled entry"

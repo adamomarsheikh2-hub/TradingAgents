@@ -267,6 +267,26 @@ def broker_status():
         raise HTTPException(502, f"broker: {exc}") from exc
 
 
+class CancelRequest(BaseModel):
+    symbols: list[str] | None = None
+    reason: str = "cancelled by hand"
+
+
+@app.post("/api/orders/cancel-entries")
+def cancel_entries(body: CancelRequest, x_app_password: str | None = Header(default=None)):
+    """Cancel unfilled entry orders on the paper account (all, or the symbols given)."""
+    from execution import load_policy
+
+    _check_password(x_app_password)
+    broker = _broker(load_policy())
+    if not hasattr(broker, "cancel_entries"):
+        raise HTTPException(409, "this broker keeps no working orders")
+    try:
+        return {"cancelled": broker.cancel_entries(body.symbols, body.reason)}
+    except Exception as exc:
+        raise HTTPException(502, f"broker: {exc}") from exc
+
+
 @app.get("/api/equity")
 def equity(period: str = "3M"):
     """Daily account equity, when the broker keeps a history (Alpaca does)."""
