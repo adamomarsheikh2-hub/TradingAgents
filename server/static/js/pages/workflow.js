@@ -22,7 +22,7 @@ const STAGES = [
   { key: "pm", title: "Portfolio Manager", sub: "Weighs everything, including past lessons and the chain risk, and issues the final rating.", agents: ["Portfolio Manager"] },
 ];
 const STAGE_OF = Object.fromEntries(STAGES.flatMap((s) => s.agents.map((a) => [a, s.key])));
-const ICON = { done: "✓", working: "●", pending: "○", error: "✕", skipped: "–" };
+const ICON = { done: "✓", working: "›", pending: "–", error: "✕", skipped: "–" };
 
 export function render(params) {
   const run = params.id ? state.details[params.id] : focusRun();
@@ -221,7 +221,7 @@ function afterRun(run) {
 
 // One row: status icon, name, description, time, duration; expandable when there is detail.
 function step({ n, name, status: st, desc = "", time = "", dur = "", offset = "", extra = "", detail: body = "" }) {
-  const row = `<span class="wf-icon s-${st}">${ICON[st] || "○"}</span>
+  const row = `<span class="wf-icon s-${st}">${ICON[st] || "–"}</span>
     <span class="wf-n">${n}</span>
     <span class="wf-main"><span class="wf-title"><b>${esc(name)}</b> ${extra}</span><span class="wf-desc">${desc}</span></span>
     <span class="wf-time">${esc(time)}${offset ? `<span class="muted"> ${esc(offset)}</span>` : ""}</span>

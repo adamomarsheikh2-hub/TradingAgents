@@ -1,4 +1,4 @@
-// New run dialog: ticker, date, which analysts, and the password if one is set.
+// New run dialog: ticker, date, which analysts, and the 6-digit run PIN.
 import { state, launch } from "../store.js";
 import { esc } from "../format.js";
 
@@ -22,7 +22,9 @@ export function render() {
       <fieldset class="field"><span>Analysts</span><div class="checkrow">
         ${ANALYSTS.map(([k, label]) => `<label><input type="checkbox" name="analysts" value="${k}" checked>${label}</label>`).join("")}
       </div></fieldset>
-      ${state.config?.password_required ? `<label class="field"><span>Password</span><input class="input" type="password" name="password" value="${esc(state.password)}" required></label>` : ""}
+      <label class="field"><span>Run PIN</span><input class="input" type="password" name="password" value="${esc(state.password)}" required
+        inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="one-time-code" placeholder="6 digits" title="The 6-digit RUN_PIN set in Railway"></label>
+      ${state.config && !state.config.pin_set ? `<div class="alert">No PIN is set yet. Add RUN_PIN (6 digits) to the Railway variables, then reload.</div>` : ""}
       ${error ? `<div class="alert">${esc(error)}</div>` : ""}
       <p class="note">A full run takes 10 to 30 minutes and uses model credits. Crypto skips the fundamentals analyst; tickers without a mapped supply chain skip that analyst.</p>
     </div>
@@ -37,9 +39,10 @@ export async function submit(form, rerender) {
   try {
     await launch({ ticker: form.ticker.value.trim().toUpperCase(), trade_date: form.date.value, analysts });
     open = false;
-    location.hash = "#/agents";
+    location.hash = "#/workflow";
   } catch (err) {
     error = err.message;
+    if (/PIN/.test(err.message)) state.password = "";   // a wrong PIN is not kept
   }
   busy = false;
   rerender();

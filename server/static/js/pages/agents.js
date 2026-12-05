@@ -9,7 +9,7 @@ export const title = "Agents";
 
 export function render() {
   const run = focusRun();
-  if (!run) return pageHead("Agents") + empty("No run to show. Start one with New run.");
+  if (!run) return pageHead("Agents") + empty("No run to show. Start one from the System page.");
   const s = run.stats || {};
   const list = Object.values(agentsOf(run));
   const elapsed = (run.status === "running" ? Date.now() / 1000 : endOf(run)) - startOf(run);

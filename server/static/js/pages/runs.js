@@ -19,5 +19,5 @@ export function render() {
       { label: "Tokens", cls: "r", cell: (r) => (r.stats ? compact((r.stats.tokens_in || 0) + (r.stats.tokens_out || 0)) : "—") },
       { label: "Cost", cls: "r", cell: (r) => { const c = state.llm?.run_costs?.[r.id]; return c != null ? `$${c.toFixed(3)}` : "—"; } },
       { label: "Started", cls: "r", cell: (r) => `<span class="muted">${dateTime(r.created)}</span>` },
-    ], state.runs, { href: (r) => `#/runs/${r.id}`, empty: "No runs yet. Start one with New run." }), { flush: true })}`;
+    ], state.runs, { href: (r) => `#/runs/${r.id}`, empty: "No runs yet. Start one from the System page." }), { flush: true })}`;
 }

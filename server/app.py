@@ -2,8 +2,8 @@
 
     uvicorn server.app:app --host 0.0.0.0 --port $PORT
 
-Set APP_PASSWORD to require it for starting runs: a public URL otherwise lets
-anyone spend the LLM key.
+Starting a run (or cancelling orders) needs the 6-digit RUN_PIN set in the
+environment: a public URL would otherwise let anyone spend the LLM key.
 """
 
 import asyncio
@@ -64,10 +64,35 @@ class RunRequest(BaseModel):
     analysts: list[str] | None = None
 
 
-def _check_password(supplied: str | None) -> None:
-    expected = os.getenv("APP_PASSWORD")
-    if expected and not hmac.compare_digest((supplied or "").encode(), expected.encode()):
-        raise HTTPException(401, "wrong or missing password")
+# The run PIN: six digits, set in Railway as RUN_PIN (APP_PASSWORD still works).
+# Starting a run or cancelling orders needs it; with none set they are refused.
+# Five wrong tries lock it for fifteen minutes, so six digits can't be guessed.
+_PIN_FAILS: list[float] = []
+PIN_TRIES, PIN_LOCK_SECONDS = 5, 15 * 60
+
+
+def _pin() -> str:
+    return (os.getenv("RUN_PIN") or os.getenv("APP_PASSWORD") or "").strip()
+
+
+def _check_password(supplied: str | None, required: bool = False) -> None:
+    import time
+
+    expected = _pin()
+    if not expected:
+        if required:
+            raise HTTPException(403, "No run PIN is set. Add RUN_PIN (6 digits) to the Railway variables.")
+        return
+    now = time.time()
+    _PIN_FAILS[:] = [t for t in _PIN_FAILS if now - t < PIN_LOCK_SECONDS]
+    if len(_PIN_FAILS) >= PIN_TRIES:
+        wait = int(PIN_LOCK_SECONDS - (now - _PIN_FAILS[0])) // 60 + 1
+        raise HTTPException(429, f"Too many wrong PINs. Try again in {wait} min.")
+    if not hmac.compare_digest((supplied or "").strip().encode(), expected.encode()):
+        _PIN_FAILS.append(now)
+        left = PIN_TRIES - len(_PIN_FAILS)
+        raise HTTPException(401, f"Wrong PIN. {left} tr{'y' if left == 1 else 'ies'} left before a 15-minute lock.")
+    _PIN_FAILS.clear()
 
 
 def _get_run(run_id: str):
@@ -104,7 +129,8 @@ def config():
         "quick_model": DEFAULT_CONFIG.get("quick_think_llm"),
         "deep_model": DEFAULT_CONFIG.get("deep_think_llm"),
         "analysts": list(ANALYST_KEYS),
-        "password_required": bool(os.getenv("APP_PASSWORD")),
+        "password_required": True,          # starting a run always needs the PIN
+        "pin_set": bool(_pin()),
         "today": date.today().isoformat(),
     }
 
@@ -178,7 +204,7 @@ def chains():
 
 @app.post("/api/runs", status_code=201)
 def start_run(body: RunRequest, x_app_password: str | None = Header(default=None)):
-    _check_password(x_app_password)
+    _check_password(x_app_password, required=True)
     try:
         run = manager.start(body.ticker, body.trade_date or date.today().isoformat(), body.analysts)
     except RuntimeError as exc:
@@ -279,7 +305,7 @@ def cancel_entries(body: CancelRequest, x_app_password: str | None = Header(defa
     """Cancel unfilled entry orders on the paper account (all, or the symbols given)."""
     from execution import load_policy
 
-    _check_password(x_app_password)
+    _check_password(x_app_password, required=True)
     broker = _broker(load_policy())
     if not hasattr(broker, "cancel_entries"):
         raise HTTPException(409, "this broker keeps no working orders")

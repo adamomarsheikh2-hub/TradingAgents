@@ -75,8 +75,8 @@ function renderHeader() {
   const live = state.liveId ? state.details[state.liveId] : null;
   const b = desk.broker, llm = state.llm;
   const items = [];
-  if (live) items.push(`<span><i class="dot run"></i>Running <b>${esc(live.ticker)}</b></span>`);
-  else if (desk.auto?.enabled) items.push(`<span title="Autopilot next run"><i class="dot on"></i>Autopilot <b>${esc(isoTime(desk.auto.next_run).slice(6))}</b> NY</span>`);
+  if (live) items.push(`<span>Running <b>${esc(live.ticker)}</b></span>`);
+  else if (desk.auto?.enabled) items.push(`<span title="Autopilot next run">Autopilot <b>${esc(isoTime(desk.auto.next_run).slice(6))}</b> NY</span>`);
   if (b && "market_open" in b) items.push(`<span>Market <b>${b.market_open ? "open" : "closed"}</b></span>`);
   if (llm?.tracked && llm.balance != null) items.push(`<a href="#/system" title="${llm.runs_left != null ? `About ${llm.runs_left} runs left` : ""}" style="color:inherit">Credits <b class="${llm.balance < 3 ? "warn" : ""}">${usd(llm.balance)}</b></a>`);
   if (state.error) items.push(`<span class="neg">Offline</span>`);

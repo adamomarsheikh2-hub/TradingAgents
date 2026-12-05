@@ -14,7 +14,13 @@ export function render() {
   if (!c) return pageHead("System") + empty(state.error || "Loading configuration…");
   const vendors = Object.entries(c.data_vendors || {}).map(([k, v]) => [k.replace(/_/g, " "), `<span class="mono">${esc(v)}</span>`]);
   const tools = Object.entries(c.tool_vendors || {}).map(([k, v]) => [k, `<span class="mono">${esc(v)}</span>`]);
-  return `${pageHead("System", "Models, spend and data sources.")}
+  return `${pageHead("System", "Manual runs, models, spend and data sources.")}
+    ${panel("Run an analysis", `<div class="toolbar" style="margin:0">
+        <span class="note grow">Runs all agents on one ticker now, outside the nightly cycle. Needs the 6-digit run PIN and uses model credits (about $0.12 a run).
+          ${c.pin_set ? "" : `<br><span class="warn">No PIN is set: add RUN_PIN (6 digits) to the Railway variables.</span>`}</span>
+        <button class="btn primary" data-action="open-launch">New run</button>
+      </div>`)}
+    <div class="mt"></div>
     ${spend()}
     <div class="grid cols-2">
       ${panel("Models", kv([
@@ -24,7 +30,7 @@ export function render() {
         ["Debate rounds", esc(c.max_debate_rounds)],
         ["Risk rounds", esc(c.max_risk_rounds)],
         ["Engine", `TradingAgents ${esc(c.version || "")}`],
-        ["Launch password", c.password_required ? "Required" : "Off"],
+        ["Run PIN", c.pin_set ? "Set (6 digits, 5 tries then a 15-minute lock)" : "Not set: add RUN_PIN in Railway"],
       ]))}
       ${panel("Data sources", kv([...vendors, ...tools]))}
     </div>

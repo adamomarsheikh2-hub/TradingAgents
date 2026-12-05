@@ -86,9 +86,6 @@ svg { fill: currentColor; }
 }
 .hdr-meta { margin-left: auto; display: flex; gap: 18px; align-items: center; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .hdr-meta b { color: var(--text); font-weight: 500; }
-.hdr-meta .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: 1px; }
-.hdr-meta .dot.on { background: var(--pos); }
-.hdr-meta .dot.run { background: var(--accent); }
 .tabs { display: flex; gap: 4px; padding: 6px 24px 0; max-width: 1480px; margin: 0 auto; overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs a {
@@ -265,13 +262,10 @@ details.inline > summary:hover { color: var(--text); }
 .headlines li { margin-bottom: 3px; }
 .meter { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; margin: 10px 0 4px; border: 1px solid var(--border); }
 .meter span { display: block; height: 100%; background: var(--accent); }
-.status { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
-.status i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-.status.s-done i { background: var(--pos); }
-.status.s-running i, .status.s-working i, .status.s-queued i { background: var(--accent); }
-.status.s-error i { background: var(--neg); }
-.status.s-off { color: var(--muted); }
-.status.s-off i { background: transparent; border: 1px solid var(--border-strong); }
+.status { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.status.s-running, .status.s-working, .status.s-queued { color: var(--accent); font-weight: 500; }
+.status.s-error { color: var(--neg); font-weight: 500; }
+.status.s-off, .status.s-idle { color: var(--muted); }
 .quote { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .quote .px { font-size: 26px; font-weight: 600; }
 .quote .chg { font-size: 15px; font-weight: 500; }

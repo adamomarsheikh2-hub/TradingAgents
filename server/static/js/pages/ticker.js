@@ -36,7 +36,6 @@ export function render({ ticker }) {
     </div>
     <div class="right">
       ${d ? `<a class="btn sm" href="#/runs/${esc(d.id)}">Latest run</a>` : ""}
-      <button class="btn sm" data-action="open-launch" data-ticker="${esc(t)}">Analyse ${esc(t)}</button>
     </div>
   </div>`;
 
@@ -62,7 +61,7 @@ export function render({ ticker }) {
 }
 
 function latest(t, d, lv, bars) {
-  if (!d) return empty(`No decision on ${t} yet. Use Analyse ${t} to run the agents.`);
+  if (!d) return empty(`No decision on ${t} yet. Start a run from the System page, or wait for the nightly cycle.`);
   const res = Array.isArray(bars) ? outcome(bars, d.trade_date, lv, d.rating) : null;
   const summary = clip(plain(String(d.decision || "").replace(/\*\*Rating\*\*:[^\n]*/i, "").replace(/\*\*Executive Summary\*\*:?/i, "")), 520);
   return `<div style="display:flex;align-items:baseline;gap:10px">${rating(d.rating)}<span class="muted small">for ${esc(d.trade_date)}</span>${riskBadge(d.chain_risk)}</div>

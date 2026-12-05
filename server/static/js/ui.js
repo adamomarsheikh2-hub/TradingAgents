@@ -26,7 +26,7 @@ export const rating = (r) => {
 };
 
 const STATUS = { idle: "Waiting", working: "Working", done: "Done", error: "Failed", off: "Not in run", running: "Running", queued: "Queued" };
-export const status = (s) => `<span class="status s-${esc(s)}"><i></i>${STATUS[s] || esc(s)}</span>`;
+export const status = (s) => `<span class="status s-${esc(s)}">${STATUS[s] || esc(s)}</span>`;
 
 export const empty = (msg) => `<div class="empty">${esc(msg)}</div>`;
 
