@@ -156,11 +156,13 @@ table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
 /* ratings: text weight and colour only */
 .rt { font-weight: 600; font-size: 12.5px; }
 .rt.pos { color: var(--pos); } .rt.neg { color: var(--neg); } .rt.flat { color: var(--text-2); }
-.badge { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 11.5px; font-weight: 500; line-height: 19px; border: 1px solid var(--border); color: var(--text-2); white-space: nowrap; }
-.badge.pos { color: var(--pos); border-color: color-mix(in srgb, var(--pos) 40%, transparent); background: var(--pos-bg); }
-.badge.neg { color: var(--neg); border-color: color-mix(in srgb, var(--neg) 40%, transparent); background: var(--neg-bg); }
-.badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: var(--warn-bg); }
-.badge.info { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+/* tags: a small solid square in the tone colour, then plain text (no pills) */
+.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.badge::before { content: ""; width: 7px; height: 7px; flex: none; background: var(--border-strong); }
+.badge.pos::before { background: var(--pos); }
+.badge.neg::before { background: var(--neg); }
+.badge.warn::before { background: var(--warn); }
+.badge.info::before { background: var(--accent); }
 
 /* key / value */
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; font-size: 13px; }
