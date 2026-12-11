@@ -356,6 +356,11 @@ def pnl(period: str = "3M"):
         spy = [{"d": str(r["Date"])[:10], "c": float(r["Close"])} for _, r in df.iterrows() if r["Close"] == r["Close"]]
     except Exception:   # no benchmark is a missing line, not a failed page
         spy = []
+    from .trading import market_today
+
+    today = market_today()   # the history ends at the last close; today's live equity is the latest point
+    if account.equity and (not history or history[-1]["d"] < today):
+        history = [*history, {"d": today, "equity": account.equity}]
     out = report(fills, history, {p["symbol"]: p["price"] for p in positions}, journal,
                  {p.ticker: p.initial_stop for p in account.positions}, spy)
     out["available"] = True
