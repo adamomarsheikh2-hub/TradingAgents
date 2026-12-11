@@ -13,6 +13,7 @@ import * as run from "./pages/run.js";
 import * as agents from "./pages/agents.js";
 import * as system from "./pages/system.js";
 import * as workflow from "./pages/workflow.js";
+import * as pnl from "./pages/pnl.js";
 import * as inspector from "./components/inspector.js";
 import * as launchDialog from "./components/launch.js";
 
@@ -20,6 +21,7 @@ const ROUTES = [
   [/^#\/?$/, dashboard, null, "#/"],
   [/^#\/t\/([\w.\-^=]+)$/i, ticker, (m) => ({ ticker: decodeURIComponent(m[1]) }), "#/"],
   [/^#\/(trading|execution)$/, trading, null, "#/trading"],
+  [/^#\/pnl$/, pnl, null, "#/pnl"],
   [/^#\/decisions$/, decisions, null, "#/decisions"],
   [/^#\/runs$/, runs, null, "#/runs"],
   [/^#\/runs\/([\w-]+)$/, run, (m) => ({ id: m[1] }), "#/runs"],
@@ -110,6 +112,7 @@ document.addEventListener("click", (ev) => {
   else if (action === "mode") { setPref("chartMode", el.dataset.value); render(); }
   else if (action === "decision-side") { state.decisionFilter.side = el.dataset.value; render(); }
   else if (action === "replan") { trading.onAction(action); render(); }
+  else if (action.startsWith("pnl-")) { pnl.onAction(action, el); render(); }
 });
 document.addEventListener("input", (ev) => {
   if (ev.target.dataset.input === "decision-q") { state.decisionFilter.q = ev.target.value; render(); }

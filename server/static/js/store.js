@@ -22,6 +22,7 @@ export const state = {
   chartRange: pref("chartRange", "6M"),
   chartMode: pref("chartMode", "candle"),
   decisionFilter: { side: "all", q: "" },
+  pnlFilter: "all",
 };
 
 // Small view preferences survive a reload; storage may be unavailable.

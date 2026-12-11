@@ -375,3 +375,20 @@ details.inline > summary:hover { color: var(--text); }
 }
 
 .ctx { margin: 0; white-space: pre-wrap; font: 12.5px/1.55 var(--mono); color: var(--text-2); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+
+/* ------------------------------------------------------------------ P&L */
+.kv.cols-2 { grid-template-columns: repeat(2, max-content 1fr); }
+.pnl-bars { display: grid; grid-template-columns: max-content 1fr; gap: 8px; height: 160px; }
+.pnl-bars svg { width: 100%; height: 100%; display: block; }
+.pnl-axis { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--muted); text-align: right; padding: 2px 0; }
+.pnl-dates { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin: 4px 0 0 52px; }
+.cal + .cal { margin-top: 14px; }
+.cal-head { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 13px; }
+.cal-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.cal-wd { font-size: 11px; color: var(--muted); padding: 0 4px; }
+.cal-cell { border: 1px solid var(--border); border-radius: 4px; min-height: 46px; padding: 4px 6px; display: flex; flex-direction: column; justify-content: space-between; }
+.cal-cell.blank { border: 0; }
+.cal-cell.empty { background: var(--surface-2); }
+.cal-d { font-size: 11px; color: var(--muted); }
+.cal-v { font-size: 12px; font-weight: 600; color: var(--text); text-align: right; }
+@media (max-width: 1100px) { .kv.cols-2 { grid-template-columns: max-content 1fr; } }

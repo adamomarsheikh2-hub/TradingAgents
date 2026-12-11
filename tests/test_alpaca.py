@@ -248,3 +248,35 @@ def test_cancel_entries_cancels_only_this_systems_unfilled_entries(alpaca):
     assert sorted(broker.cancel_entries()) == ["AMD"]
     assert "m" in fake.orders and any(o["type"] == "stop" for o in fake.orders.values())
     assert broker.journal()[-1]["event"] == "cancelled entry"
+
+
+@pytest.mark.unit
+def test_a_filled_brackets_held_stop_leg_is_found_and_moved_not_duplicated(alpaca):
+    fake, broker = alpaca
+    fake.positions["JPM"] = {"symbol": "JPM", "qty": "-1", "avg_entry_price": "317.89", "current_price": "302.2", "side": "short"}
+    # Alpaca lists the filled parent with its legs only under status=all; the stop waits as "held".
+    fake.orders["p"] = {"id": "p", "symbol": "JPM", "side": "sell", "type": "limit", "qty": "1", "status": "filled",
+                        "client_order_id": "ta-JPM-1", "created_at": datetime.now(UTC).isoformat(),
+                        "legs": [{"id": "tp", "symbol": "JPM", "side": "buy", "type": "limit", "qty": "1", "limit_price": "288.44", "status": "new"},
+                                 {"id": "sl", "symbol": "JPM", "side": "buy", "type": "stop", "qty": "1", "stop_price": "332.55", "status": "held"}]}
+    fake.orders["sl"] = dict(fake.orders["p"]["legs"][1])
+    assert broker._live_stop("JPM", "short") == 332.55
+    assert {o["status"] for o in broker.orders()} == {"new", "held"}            # the filled parent is not shown
+    broker.submit({"type": "replace_stop", "symbol": "JPM", "stop": 317.89, "direction": "short"})
+    assert [p for m, p, j in fake.calls if m == "PATCH"] == ["/v2/orders/sl"]
+    assert not [j for m, p, j in fake.calls if m == "POST"]                     # no second stop placed
+
+
+@pytest.mark.unit
+def test_fills_are_read_page_by_page_and_shorts_count_as_sells(alpaca, monkeypatch):
+    fake, broker = alpaca
+    pages = [[{"id": f"a{i}", "symbol": "NVDA", "side": "sell_short", "qty": "1", "price": "130", "transaction_time": f"t{i}"} for i in range(100)],
+             [{"id": "b", "symbol": "NVDA", "side": "buy", "qty": "100", "price": "125", "transaction_time": "t200"}]]
+    seen = []
+
+    def call(method, path, **kw):
+        seen.append(kw["params"].get("page_token"))
+        return pages[len(seen) - 1]
+    monkeypatch.setattr(broker, "_call", call)
+    got = broker.fills()
+    assert len(got) == 101 and got[0]["side"] == "sell" and got[-1]["side"] == "buy" and seen == [None, "a99"]

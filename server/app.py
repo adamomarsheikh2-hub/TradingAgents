@@ -329,6 +329,42 @@ def equity(period: str = "3M"):
         raise HTTPException(502, f"broker: {exc}") from exc
 
 
+@app.get("/api/pnl")
+def pnl(period: str = "3M"):
+    """Profit and loss: trades rebuilt from fills, daily P&L, stats, and SPY over the same days."""
+    from execution import load_policy
+    from execution.pnl import report
+
+    broker = _broker(load_policy())
+    if not hasattr(broker, "fills"):
+        return {"available": False, "detail": "P&L needs the Alpaca broker (EXEC_BROKER=alpaca)."}
+    try:
+        account = broker.account()
+        positions = broker.positions()
+        fills = broker.fills()
+        history = broker.history(period if period in ("1M", "3M", "6M", "1A") else "3M")
+        journal = broker.journal()
+    except Exception as exc:
+        raise HTTPException(502, f"broker: {exc}") from exc
+    spy = []
+    try:
+        from tradingagents.dataflows.config import run_config
+        from tradingagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
+
+        with run_config(DEFAULT_CONFIG.copy()):
+            df = load_ohlcv("SPY", date.today().isoformat()).tail(300)
+        spy = [{"d": str(r["Date"])[:10], "c": float(r["Close"])} for _, r in df.iterrows() if r["Close"] == r["Close"]]
+    except Exception:   # no benchmark is a missing line, not a failed page
+        spy = []
+    out = report(fills, history, {p["symbol"]: p["price"] for p in positions}, journal,
+                 {p.ticker: p.initial_stop for p in account.positions}, spy)
+    out["available"] = True
+    out["exposure"] = {"gross": round(sum(p["value"] for p in positions), 2),
+                       "net": round(sum(p["value"] * (1 if p["side"] == "long" else -1) for p in positions), 2),
+                       "equity": account.equity}
+    return out
+
+
 @app.get("/api/quotes")
 def quotes(tickers: str, days: int = 90):
     """Recent daily closes for several tickers at once: the watchlist and sparklines."""

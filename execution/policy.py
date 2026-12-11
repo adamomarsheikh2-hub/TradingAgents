@@ -41,6 +41,7 @@ class Policy:
     max_gross_leverage: float = 1.0     # gross exposure / equity. Above 1.0 needs allow_margin.
     max_net_exposure_pct: float = 60.0  # |longs - shorts| as % of equity: caps a one-way book (0 = off)
     max_per_sector: int = 3             # same-direction positions per sector (0 = off)
+    min_trade_value: float = 2000.0     # an entry smaller than this (after every cap) is skipped, not placed
     allow_margin: bool = False
     max_margin_leverage: float = 2.0    # hard ceiling even with margin (Reg T overnight)
 

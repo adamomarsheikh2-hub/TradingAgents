@@ -3,6 +3,7 @@
 // size survive a re-render, then hands it the data.
 import { desk, prices } from "../desk.js";
 import { PriceChart } from "./chart.js";
+import { pnlDays } from "../pages/pnl.js";
 
 const live = new Map();
 export const RANGES = { "1M": 22, "3M": 64, "6M": 128, "1Y": 252 };
@@ -12,6 +13,10 @@ export function mountViz(root) {
     const key = `${el.dataset.viz}:${el.dataset.key || ""}`;
     let chart = live.get(key);
     if (!chart) { chart = new PriceChart(el); live.set(key, chart); } else chart.attach(el);
+    if (el.dataset.viz === "pnl") {
+      chart.setData(pnlDays(), { mode: "line", money: true });
+      continue;
+    }
     if (el.dataset.viz === "equity") {
       const s = Array.isArray(desk.equity) ? desk.equity.map((p) => ({ d: p.d, c: p.equity })) : [];
       chart.setData(s, { mode: "line", money: true });

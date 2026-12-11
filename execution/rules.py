@@ -147,6 +147,11 @@ def evaluate_entry(decision: Decision, market: Market, account: Account, policy:
 
     qty, sizing = size(limit, lv.stop, weight, account, policy, direction) if have else (0, [])
     add("position size", qty >= 1, f"{qty} shares" + (f" · {'; '.join(sizing)}" if sizing else ""))
+    if qty >= 1 and policy.min_trade_value:
+        value = qty * limit
+        add("worth placing", value >= policy.min_trade_value,
+            f"${value:,.0f} (minimum ${policy.min_trade_value:,.0f}; the caps left too little room)" if value < policy.min_trade_value
+            else f"${value:,.0f} (minimum ${policy.min_trade_value:,.0f})")
 
     if all(c.ok for c in checks):
         side = "buy" if direction == "long" else "sell"

@@ -163,3 +163,13 @@ def test_sector_cap_blocks_a_fourth_same_side_name_in_one_sector():
     ok = evaluate_entry(Decision("MU", "BUY", TEXT["BUY"], TODAY), mkt(), account(positions=shorts), pol, sectors)
     other = evaluate_entry(Decision("MSFT", "UNDERWEIGHT", TEXT["UNDERWEIGHT"], TODAY), mkt(), account(positions=shorts), pol, sectors)
     assert ok.kind == "ENTER" and other.kind == "ENTER"
+
+
+@pytest.mark.unit
+def test_an_entry_squeezed_below_the_minimum_is_skipped():
+    shorts = [Position(t, 100, 100.0, 105.0, 90.0, 105.0, TODAY, side="short") for t in ("A", "B", "C", "D", "E")]  # $50k net short
+    pol = replace(P, max_net_exposure_pct=51.5, min_trade_value=2000)
+    a = evaluate_entry(dec("NVDA", "UNDERWEIGHT"), mkt(), account(positions=shorts), pol)
+    assert a.kind == "SIT_OUT" and "worth placing" in a.summary
+    ok = evaluate_entry(dec("NVDA", "UNDERWEIGHT"), mkt(), account(), pol)
+    assert ok.kind == "ENTER" and any(c.rule == "worth placing" and c.ok for c in ok.checks)

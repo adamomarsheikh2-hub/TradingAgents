@@ -22,6 +22,9 @@ from .models import Account, Position
 PAPER_URL = "https://paper-api.alpaca.markets"
 MARKET_TZ = ZoneInfo("America/New_York")
 PREFIX = "ta-"   # client order ids this system placed
+# Order states that can still fill; "held" is a bracket's waiting stop leg.
+LIVE = {"new", "accepted", "held", "partially_filled", "pending_new", "accepted_for_bidding",
+        "pending_replace", "calculated", "done_for_day"}
 
 
 class AlpacaError(RuntimeError):
@@ -110,14 +113,28 @@ class AlpacaBroker:
         return out
 
     def orders(self) -> list[dict]:
-        """Open orders, with the legs of a bracket flattened out."""
-        out = []
-        for o in self._call("GET", "/v2/orders", params={"status": "open", "nested": "true", "limit": 200}) or []:
-            for leg in [o, *(o.get("legs") or [])]:
-                out.append({"symbol": leg.get("symbol"), "side": leg.get("side"), "type": leg.get("type"),
-                            "qty": _f(leg.get("qty")), "limit": _f(leg.get("limit_price")) or None,
-                            "stop": _f(leg.get("stop_price")) or None, "status": leg.get("status"),
-                            "created": leg.get("created_at"), "entry": is_entry(leg)})
+        """Live orders, with the legs of a bracket flattened out (held stop legs included)."""
+        return [{"symbol": o.get("symbol"), "side": o.get("side"), "type": o.get("type"),
+                 "qty": _f(o.get("qty")), "limit": _f(o.get("limit_price")) or None,
+                 "stop": _f(o.get("stop_price")) or None, "status": o.get("status"),
+                 "created": o.get("created_at"), "entry": is_entry(o)} for o in self.open_orders()]
+
+    def fills(self, days: int = 365) -> list[dict]:
+        """Every fill in the window, oldest first: {symbol, side (buy|sell), qty, price, time}."""
+        after = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
+        out, token = [], None
+        for _ in range(50):   # 100 a page; 5,000 fills is plenty for a paper account
+            params = {"direction": "asc", "page_size": 100, "after": after}
+            if token:
+                params["page_token"] = token
+            page = self._call("GET", "/v2/account/activities/FILL", params=params) or []
+            for a in page:
+                out.append({"symbol": a["symbol"], "side": "buy" if a.get("side") == "buy" else "sell",
+                            "qty": abs(_f(a.get("qty"))), "price": _f(a.get("price")),
+                            "time": a.get("transaction_time"), "order": a.get("order_id")})
+            if len(page) < 100:
+                break
+            token = page[-1]["id"]
         return out
 
     def history(self, period: str = "3M") -> list[dict]:
@@ -131,10 +148,27 @@ class AlpacaBroker:
         return any(d.get("date") == day for d in (self._call("GET", "/v2/calendar", params={"start": day, "end": day}) or []))
 
     def open_orders(self, symbol: str | None = None) -> list[dict]:
-        params = {"status": "open", "nested": "false", "limit": 500}
+        """Every live order, the legs of a filled bracket included.
+
+        A filled bracket's stop leg waits in Alpaca's "held" state and is not
+        listed under status=open, nor is it nested under its parent once the
+        parent has filled. So ask for recent orders of every status, roll the
+        legs out, and keep the live ones. Without this a position's stop is
+        invisible: moving it failed, and the page showed none.
+        """
+        params = {"status": "all", "nested": "true", "limit": 500, "direction": "desc",
+                  "after": (datetime.now(UTC) - timedelta(days=120)).isoformat(timespec="seconds")}
         if symbol:
             params["symbols"] = symbol
-        return self._call("GET", "/v2/orders", params=params) or []
+        out, seen = [], set()
+        for o in self._call("GET", "/v2/orders", params=params) or []:
+            for x in [o, *(o.get("legs") or [])]:
+                if x.get("id") in seen:
+                    continue
+                seen.add(x.get("id"))
+                if x.get("status", "new") in LIVE and (not symbol or x.get("symbol", symbol) == symbol):
+                    out.append(x)
+        return out
 
     def working_entries(self) -> dict[str, dict]:
         """This system's unfilled entry orders by symbol, with their stop and target legs."""
@@ -273,7 +307,10 @@ class AlpacaBroker:
     def _cancel_symbol(self, symbol: str) -> int:
         n = 0
         for o in self.open_orders(symbol):
-            self._call("DELETE", f"/v2/orders/{o['id']}")
+            try:
+                self._call("DELETE", f"/v2/orders/{o['id']}")
+            except AlpacaError:   # a leg cancelled with its sibling is already gone
+                continue
             n += 1
         if n:   # Alpaca releases the reserved shares asynchronously
             for _ in range(10):

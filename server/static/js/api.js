@@ -22,6 +22,7 @@ export const api = {
   equity: () => json("/api/equity?period=3M"),
   chain: (ticker) => json(`/api/chain?ticker=${encodeURIComponent(ticker)}`),
   chains: () => json("/api/chains"),
+  pnl: () => json("/api/pnl?period=3M"),
   sample: () => json("/static/demo-run.json"),
   start: (body, password) => json("/api/runs", {
     method: "POST",
