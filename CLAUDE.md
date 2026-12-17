@@ -43,7 +43,7 @@ size, stops and exits; orders go automatically to an **Alpaca paper** account.
 | `tradingagents/agents/` | analysts, bull/bear researchers, managers, trader, risk debaters |
 | `tradingagents/graph/` | LangGraph pipeline |
 | `tradingagents/dataflows/vendors/` | Yahoo, SEC EDGAR, Google News, FRED, Alpha Vantage, StockTwits, Reddit, Polymarket |
-| `tradingagents/supplychain/` | `chains.py` (supply-chain maps for all 12 tickers), `scan.py` (daily code-only scan) |
+| `tradingagents/supplychain/` | `chains.py` (supply-chain maps for every watchlist ticker), `scan.py` (daily code-only scan) |
 | `tradingagents/llm_clients/` | model clients (OpenRouter via OpenAI-compatible backend) |
 | `execution/` | rules engine, sizing, levels parsing, Alpaca adapter, daily scan, P&L. **`execution/RULES.md` documents every rule** |
 | `server/` | FastAPI app (`app.py`), autopilot (`autopilot.py`), runs storage, `account_context.py` (tells agents the real account), static site in `server/static/` |
@@ -63,7 +63,15 @@ Before each run the server tells Trader, risk analysts and PM the real account
 (equity, buying power, this ticker's position, working orders) and exactly what
 each rating will do for that position.
 
-**Models (OpenRouter):** deep = Kimi K3.1 Pro (managers), quick = Claude Haiku
+**Models: Claude Max via Claude Code (reset of 2026-12-17, not yet deployed).**
+Provider `claude_code` (`tradingagents/llm_clients/claude_code_client.py`): each
+call runs `claude -p` with no built-in tools, signed in by
+`CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), scrubbed env. All agents on
+Opus (`TRADINGAGENTS_LLM_PROVIDER=claude_code`, DEEP/QUICK=`opus`). On the plan's
+usage limit the autopilot stops analysing for the day; the rest wait. Claude Code
+is installed in `Dockerfile.web`. No OpenRouter.
+
+**Old models (OpenRouter, before the reset):** deep = Kimi K3.1 Pro (managers), quick = Claude Haiku
 5.5 (everyone else). Set via `TRADINGAGENTS_DEEP_THINK_LLM`,
 `TRADINGAGENTS_QUICK_THINK_LLM`, `TRADINGAGENTS_LLM_PROVIDER`,
 `TRADINGAGENTS_LLM_BACKEND_URL`. Cost ~$0.12-0.14 per ticker, ~$30-35/month.
@@ -83,8 +91,12 @@ History: Qwen (403 on automated runs) -> DeepSeek -> Kimi + Haiku (current, 12/1
   trail, half off at target, 20-day time stop, losing-streak risk halving,
   re-analyse every 5 days. Supply-chain gate: HIGH = half-size longs,
   CRITICAL = no longs / close longs.
-- Watchlist (12, in `EXEC_WATCHLIST`; all have supply-chain maps): NVDA AMD
-  AVGO MSFT AAPL AMZN GOOGL META TSLA JPM LLY XOM.
+- Watchlist (13, in `EXEC_WATCHLIST`; all have supply-chain maps): NVDA MSFT
+  AAPL AMZN GOOGL JPM LLY XOM CAT PG NEE FCX PLD. Diversified on 2026-12-17
+  (dropped AMD AVGO META TSLA as duplicates of big tech). Old names keep their
+  maps so held positions are still managed.
+- Big tech (NVDA AMD AVGO MSFT AAPL AMZN GOOGL META) counts as ONE sector for
+  the max-3-same-side cap (`Chain.group` in `chains.py`).
 
 ## Website
 
@@ -94,7 +106,12 @@ Design rules from Adam: flat Webull/GitHub-like grey theme (light/dark), **no
 glowy dots** (use small coloured square + text), **no agent animations or
 walking figures**, keep it organised and simple, no "obvious AI" design.
 
-Security now: starting a run / cancelling orders needs a 6-digit `RUN_PIN`
+Site lock (`server/site_auth.py`): every page and API needs `SITE_PASSWORD`
+(30-day cookie, 5 tries then 15-min lock per IP, fails closed when unset); only
+`/health` and `/login` are open. System page has Download archive
+(`/api/admin/archive`) and Wipe history (`/api/admin/wipe`, needs RUN_PIN).
+
+Older note: starting a run / cancelling orders needs a 6-digit `RUN_PIN`
 (5 tries then 15-min lock; `APP_PASSWORD` still accepted as fallback).
 Whether RUN_PIN is actually set in Railway was never confirmed. **The rest of
 the site is public to anyone with the link.**
@@ -110,7 +127,7 @@ the site is public to anyone with the link.**
 
 ## To-do (none started; ask Adam before doing)
 
-1. **Site password** (agreed, do first): `SITE_PASSWORD` var, login page,
+1. ~~**Site password**~~ built 2026-12-17 (see Website). Was: `SITE_PASSWORD` var, login page,
    30-day cookie, lock every page and API except `/health`, 5 tries then
    15-min lock. Keep RUN_PIN for runs/cancels.
 2. **Trading bug fixes** (offered, awaiting go-ahead):
@@ -120,7 +137,7 @@ the site is public to anyone with the link.**
    b. Flip-flopping ratings shrink positions: require the opposing call two days
       in a row before trimming; close remnants under $2,000.
    c. 3-day cooldown after a stop-out or target (META, JPM re-entries).
-   d. Big-tech cluster cap (NVDA AMD AVGO MSFT AAPL GOOGL META AMZN: max 4 same side).
+   d. ~~Big-tech cluster cap~~ done 2026-12-17 (max 3 same side).
    e. Market-trend filter: SPY vs its 50-day average.
 3. **Diversification ideas** (undecided): long/short ranking vs market with net
    ±25%, broader watchlist (energy, healthcare, staples, banks, TLT, GLD,

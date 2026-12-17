@@ -3,6 +3,7 @@
 async function json(path, opts) {
   const res = await fetch(path, opts);
   const body = await res.json().catch(() => ({}));
+  if (res.status === 401 && body.detail === "Sign in first.") { location.href = "/login"; return new Promise(() => {}); }
   if (!res.ok) throw new Error(body.detail || `${res.status} ${res.statusText}`);
   return body;
 }

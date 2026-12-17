@@ -19,6 +19,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
     PORT=8000
 
+# Claude Code: the agents' models run through it on the Claude subscription
+# (CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`). No API key needed.
+ENV PATH="/root/.local/bin:$PATH" DISABLE_AUTOUPDATER=1
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL https://claude.ai/install.sh | bash \
+    && claude --version
+
 COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
 COPY --from=builder /build .

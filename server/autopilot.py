@@ -38,6 +38,7 @@ class Autopilot:
         self.state_path = state_path or execution_dir() / "autopilot.json"
         self.lock = threading.Lock()
         self.phase = "idle"
+        self.limit_hit = False   # the Claude plan's usage limit was hit during this cycle
 
     # ---------------------------------------------------------------- config
     @property
@@ -111,6 +112,7 @@ class Autopilot:
             return {}
         try:
             today = self.now().date().isoformat()
+            self.limit_hit = False
             s = self.state()
             s.setdefault("attempts", {})[today] = s.get("attempts", {}).get(today, 0) + 1
             self._save(s)
@@ -140,10 +142,15 @@ class Autopilot:
                          + (f"; queue now {', '.join(queue)}" if loud and queue else ""))
 
             analysed = []
-            for ticker in queue:
+            for i, ticker in enumerate(queue):
                 self.phase = f"analysing {ticker}"
                 rating = self._analyse(ticker, today)
                 analysed.append({"ticker": ticker, "rating": rating})
+                if self.limit_hit:
+                    rest = queue[i + 1:]
+                    self.log("Claude usage limit reached: analyses paused until the next cycle"
+                             + (f" ({', '.join(rest)} wait)" if rest else ""))
+                    break
 
             self.phase = "executing"
             plan = build_plan(self.manager, policy, broker, today)
@@ -201,4 +208,8 @@ class Autopilot:
                 return None
             self.sleep(15)
         self.log(f"{ticker}: {run.status}" + (f" · {run.rating}" if run.rating else f" · {run.error}"))
+        from tradingagents.llm_clients.claude_code_client import is_usage_limit
+
+        if is_usage_limit(run.error):
+            self.limit_hit = True
         return run.rating

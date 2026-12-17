@@ -54,14 +54,14 @@ def markets_for(tickers, policy, today: str) -> tuple[dict[str, Market], list[st
 
 
 def sectors(tickers) -> dict[str, str]:
-    """Each ticker's sector, from its supply-chain map's benchmark ETF (SMH, XLK, XLC, ...)."""
+    """Each ticker's sector, from its supply-chain map (big tech is one sector; others by benchmark ETF)."""
     from tradingagents.supplychain import chain_for
 
     out = {}
     for t in tickers:
         c = chain_for(t)
         if c:
-            out[t] = c.benchmark
+            out[t] = c.sector
     return out
 
 

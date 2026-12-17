@@ -111,6 +111,7 @@ document.addEventListener("click", (ev) => {
   else if (action === "range") { setPref("chartRange", el.dataset.value); render(); }
   else if (action === "mode") { setPref("chartMode", el.dataset.value); render(); }
   else if (action === "decision-side") { state.decisionFilter.side = el.dataset.value; render(); }
+  else if (action === "wipe-all") { import("./pages/system.js").then((m) => m.wipeAll()); }
   else if (action === "replan") { trading.onAction(action); render(); }
   else if (action.startsWith("pnl-")) { pnl.onAction(action, el); render(); }
 });

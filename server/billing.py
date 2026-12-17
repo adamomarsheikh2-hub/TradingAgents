@@ -82,6 +82,8 @@ def summary(config: dict, runs: list, env=None) -> dict:
     provider = config.get("llm_provider")
     quick, deep = config.get("quick_think_llm"), config.get("deep_think_llm")
     out = {"provider": provider, "quick_model": quick, "deep_model": deep}
+    if provider == "claude_code":
+        return {**out, "tracked": False, "detail": "Claude Max plan through Claude Code: no per-run cost; runs pause if the plan's usage limit is hit."}
     if provider != "openrouter":
         return {**out, "tracked": False, "detail": "Balance tracking covers OpenRouter."}
     key = env.get("OPENROUTER_API_KEY", "")

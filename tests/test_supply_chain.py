@@ -31,11 +31,21 @@ def dec(rating="BUY", chain="", text=TEXT):
 # ------------------------------------------------------------------- maps
 @pytest.mark.unit
 def test_every_traded_ticker_has_a_chain_with_themes_and_a_benchmark():
-    for t in ("NVDA", "MSFT", "AAPL", "AMZN", "GOOGL", "META", "AVGO", "TSLA", "AMD", "JPM", "LLY", "XOM"):
+    for t in ("NVDA", "MSFT", "AAPL", "AMZN", "GOOGL", "META", "AVGO", "TSLA", "AMD", "JPM", "LLY", "XOM",
+              "CAT", "PG", "NEE", "FCX", "PLD"):
         c = chain_for(t)
         assert c and c.benchmark and c.themes and len(c.members) >= 10, t
     assert chain_for("nvda") is CHAINS["NVDA"] and chain_for("BTC-USD") is None
     assert any(m.region == "Taiwan" and m.symbol.endswith(".TW") for m in CHAINS["NVDA"].members)
+
+
+@pytest.mark.unit
+def test_big_tech_is_one_sector_and_the_rest_go_by_benchmark():
+    from server.trading import sectors
+    s = sectors(["NVDA", "AAPL", "GOOGL", "AMZN", "META", "JPM", "XOM", "CAT", "PG", "NEE", "FCX", "PLD", "BTC-USD"])
+    assert {s[t] for t in ("NVDA", "AAPL", "GOOGL", "AMZN", "META")} == {"BIG_TECH"}
+    assert [s[t] for t in ("JPM", "XOM", "CAT", "PG", "NEE", "FCX", "PLD")] == ["XLF", "XLE", "XLI", "XLP", "XLU", "XLB", "XLRE"]
+    assert "BTC-USD" not in s
 
 
 # ----------------------------------------------------------------- labels

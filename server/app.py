@@ -26,7 +26,7 @@ from .runs import ANALYST_KEYS, RunManager
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
 STATIC = Path(__file__).parent / "static"
-app = FastAPI(title="TradingAgents")
+app = FastAPI(title="TradingAgents", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -37,6 +37,20 @@ async def revalidate_static(request, call_next):
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+# Added last, so it runs first: nothing below is reachable without the site password.
+from . import site_auth  # noqa: E402
+
+app.middleware("http")(site_auth.guard)
+app.get("/login", include_in_schema=False)(lambda: site_auth.page())
+app.post("/login", include_in_schema=False)(site_auth.login)
+app.get("/logout", include_in_schema=False)(site_auth.logout)
+
+from .admin import router as admin_router  # noqa: E402
+
+app.include_router(admin_router)
+
 manager = RunManager()
 autopilot = None
 

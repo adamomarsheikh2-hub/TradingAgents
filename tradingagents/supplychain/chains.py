@@ -27,6 +27,11 @@ class Chain:
     benchmark: str                      # the sector ETF moves are measured against
     members: tuple[Member, ...]
     themes: tuple[str, ...] = field(default_factory=tuple)   # geopolitical / macro searches
+    group: str = ""                     # sector for the per-sector cap; blank = the benchmark
+
+    @property
+    def sector(self) -> str:
+        return self.group or self.benchmark
 
     @property
     def tiers(self) -> list[str]:
@@ -291,7 +296,112 @@ CHAINS: dict[str, Chain] = {
         ("STNG", "Scorpio Tankers", "Shipping", "Monaco"),
     ), ("OPEC+ production", "Middle East oil supply", "Russia oil sanctions",
         "US crude inventories EIA", "Red Sea shipping attacks", "Strait of Hormuz")),
+    "CAT": Chain("CAT", "XLI", _m(
+        ("NUE", "Nucor", "Steel & components", "US"),
+        ("STLD", "Steel Dynamics", "Steel & components", "US"),
+        ("MT", "ArcelorMittal", "Steel & components", "Luxembourg"),
+        ("CMI", "Cummins", "Steel & components", "US"),
+        ("ALV", "Autoliv", "Steel & components", "Sweden"),
+        ("FCX", "Freeport-McMoRan", "Mining customers", "US"),
+        ("BHP", "BHP", "Mining customers", "Australia"),
+        ("RIO", "Rio Tinto", "Mining customers", "UK"),
+        ("VALE", "Vale", "Mining customers", "Brazil"),
+        ("VMC", "Vulcan Materials", "Construction demand", "US"),
+        ("MLM", "Martin Marietta", "Construction demand", "US"),
+        ("URI", "United Rentals", "Construction demand", "US"),
+        ("GEV", "GE Vernova", "Power generation", "US"),
+        ("VRT", "Vertiv", "Power generation", "US"),
+        ("DE", "Deere", "Peers", "US"),
+        ("6301.T", "Komatsu", "Peers", "Japan"),
+        ("VOLV-B.ST", "Volvo", "Peers", "Sweden"),
+        ("HG=F", "copper", "Commodities", "Global"),
+    ), ("US infrastructure spending", "China construction slowdown", "steel tariffs",
+        "mining capex", "data center power generation demand", "ISM manufacturing PMI")),
+    "PG": Chain("PG", "XLP", _m(
+        ("DOW", "Dow", "Chemicals & packaging", "US"),
+        ("LYB", "LyondellBasell", "Chemicals & packaging", "US"),
+        ("IP", "International Paper", "Chemicals & packaging", "US"),
+        ("SW", "Smurfit Westrock", "Chemicals & packaging", "Ireland"),
+        ("AMCR", "Amcor", "Chemicals & packaging", "Switzerland"),
+        ("CL=F", "WTI crude", "Input costs", "US"),
+        ("ZC=F", "corn", "Input costs", "US"),
+        ("WMT", "Walmart", "Retail customers", "US"),
+        ("COST", "Costco", "Retail customers", "US"),
+        ("TGT", "Target", "Retail customers", "US"),
+        ("KR", "Kroger", "Retail customers", "US"),
+        ("AMZN", "Amazon", "Retail customers", "US"),
+        ("KMB", "Kimberly-Clark", "Peers", "US"),
+        ("CL", "Colgate-Palmolive", "Peers", "US"),
+        ("CHD", "Church & Dwight", "Peers", "US"),
+        ("UL", "Unilever", "Peers", "UK"),
+        ("DX-Y.NYB", "US dollar index", "FX", "Global"),
+    ), ("US consumer spending", "consumer staples price increases", "pulp and resin prices",
+        "strong dollar earnings", "private label market share", "China consumer demand")),
+    "NEE": Chain("NEE", "XLU", _m(
+        ("FSLR", "First Solar", "Solar & wind equipment", "US"),
+        ("ENPH", "Enphase", "Solar & wind equipment", "US"),
+        ("VWS.CO", "Vestas", "Solar & wind equipment", "Denmark"),
+        ("GEV", "GE Vernova", "Solar & wind equipment", "US"),
+        ("FLNC", "Fluence Energy", "Batteries & storage", "US"),
+        ("TSLA", "Tesla", "Batteries & storage", "US"),
+        ("NG=F", "natural gas", "Fuel & rates", "US"),
+        ("^TNX", "10-year Treasury yield", "Fuel & rates", "US"),
+        ("TLT", "long Treasuries", "Fuel & rates", "US"),
+        ("DUK", "Duke Energy", "Utility peers", "US"),
+        ("SO", "Southern Company", "Utility peers", "US"),
+        ("D", "Dominion Energy", "Utility peers", "US"),
+        ("CEG", "Constellation Energy", "Utility peers", "US"),
+        ("VST", "Vistra", "Utility peers", "US"),
+        ("MSFT", "Microsoft", "Power buyers", "US"),
+        ("AMZN", "Amazon", "Power buyers", "US"),
+    ), ("renewable energy tax credits", "Federal Reserve interest rates", "solar panel tariffs",
+        "data center power demand", "Florida hurricane", "interconnection queue grid")),
+    "FCX": Chain("FCX", "XLB", _m(
+        ("HG=F", "copper", "Metal prices", "Global"),
+        ("GC=F", "gold", "Metal prices", "Global"),
+        ("SCCO", "Southern Copper", "Miner peers", "US"),
+        ("BHP", "BHP", "Miner peers", "Australia"),
+        ("RIO", "Rio Tinto", "Miner peers", "UK"),
+        ("TECK", "Teck Resources", "Miner peers", "Canada"),
+        ("2899.HK", "Zijin Mining", "Miner peers", "China"),
+        ("CAT", "Caterpillar", "Equipment & inputs", "US"),
+        ("CL=F", "WTI crude", "Equipment & inputs", "US"),
+        ("ETN", "Eaton", "Copper demand", "US"),
+        ("GEV", "GE Vernova", "Copper demand", "US"),
+        ("PWR", "Quanta Services", "Copper demand", "US"),
+        ("FXI", "China large caps", "Copper demand", "China"),
+        ("ECH", "Chile", "Mine regions", "Chile"),
+        ("EIDO", "Indonesia", "Mine regions", "Indonesia"),
+        ("EPU", "Peru", "Mine regions", "Peru"),
+    ), ("copper prices", "China property and stimulus", "Indonesia Grasberg mine",
+        "copper tariffs", "Chile Peru mining strike", "grid and EV copper demand")),
+    "PLD": Chain("PLD", "XLRE", _m(
+        ("AMZN", "Amazon", "Tenants", "US"),
+        ("HD", "Home Depot", "Tenants", "US"),
+        ("FDX", "FedEx", "Tenants", "US"),
+        ("UPS", "UPS", "Tenants", "US"),
+        ("WMT", "Walmart", "Tenants", "US"),
+        ("ZIM", "ZIM shipping", "Trade flows", "Israel"),
+        ("MATX", "Matson", "Trade flows", "US"),
+        ("^TNX", "10-year Treasury yield", "Rates & credit", "US"),
+        ("TLT", "long Treasuries", "Rates & credit", "US"),
+        ("LQD", "investment-grade bonds", "Rates & credit", "US"),
+        ("REXR", "Rexford Industrial", "REIT peers", "US"),
+        ("EGP", "EastGroup", "REIT peers", "US"),
+        ("FR", "First Industrial", "REIT peers", "US"),
+        ("STAG", "STAG Industrial", "REIT peers", "US"),
+        ("EQIX", "Equinix", "Data-centre peers", "US"),
+        ("DLR", "Digital Realty", "Data-centre peers", "US"),
+    ), ("Federal Reserve interest rates", "warehouse vacancy rates", "tariffs imports ports",
+        "e-commerce growth", "commercial real estate", "data center development")),
 }
+
+
+# Big tech moves as one trade: the AI / mega-cap names count as a single sector
+# for the per-sector cap, whatever their benchmark ETF.
+BIG_TECH = ("NVDA", "AMD", "AVGO", "MSFT", "AAPL", "AMZN", "GOOGL", "META")
+for _t in BIG_TECH:
+    CHAINS[_t] = Chain(CHAINS[_t].ticker, CHAINS[_t].benchmark, CHAINS[_t].members, CHAINS[_t].themes, group="BIG_TECH")
 
 
 def chain_for(ticker: str) -> Chain | None:

@@ -16,7 +16,7 @@ export function render() {
   const tools = Object.entries(c.tool_vendors || {}).map(([k, v]) => [k, `<span class="mono">${esc(v)}</span>`]);
   return `${pageHead("System", "Manual runs, models, spend and data sources.")}
     ${panel("Run an analysis", `<div class="toolbar" style="margin:0">
-        <span class="note grow">Runs all agents on one ticker now, outside the nightly cycle. Needs the 6-digit run PIN and uses model credits (about $0.12 a run).
+        <span class="note grow">Runs all agents on one ticker now, outside the nightly cycle. Needs the 6-digit run PIN and uses your Claude plan's usage.
           ${c.pin_set ? "" : `<br><span class="warn">No PIN is set: add RUN_PIN (6 digits) to the Railway variables.</span>`}</span>
         <button class="btn primary" data-action="open-launch">New run</button>
       </div>`)}
@@ -34,7 +34,23 @@ export function render() {
       ]))}
       ${panel("Data sources", kv([...vendors, ...tools]))}
     </div>
-    <div class="mt">${panel("News feed check", newsCheck(), { aside: "No model cost" })}</div>`;
+    <div class="mt">${panel("News feed check", newsCheck(), { aside: "No model cost" })}</div>
+    <div class="mt">${panel("Archive and reset", `<div class="toolbar" style="margin:0">
+        <span class="note grow">Download every run, report, decision, trade and P&amp;L stat as one zip. Wipe deletes them from the server (needs the run PIN); download first.</span>
+        <a class="btn" href="/api/admin/archive">Download archive</a>
+        <button class="btn" data-action="wipe-all">Wipe history</button>
+      </div>`)}</div>
+    <div class="mt"><a class="btn" href="/logout">Sign out</a></div>`;
+}
+
+export async function wipeAll() {
+  if (!confirm("Delete every run, report, decision, the trade book and the autopilot log from the server? Download the archive first. This cannot be undone.")) return;
+  const pin = prompt("Run PIN");
+  if (!pin) return;
+  const res = await fetch("/api/admin/wipe", { method: "POST", headers: { "X-App-Password": pin } });
+  const body = await res.json().catch(() => ({}));
+  alert(res.ok ? "Wiped. The page will reload." : `Not wiped: ${body.detail || res.status}`);
+  if (res.ok) location.reload();
 }
 
 function spend() {

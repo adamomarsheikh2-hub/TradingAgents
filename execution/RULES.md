@@ -116,12 +116,14 @@ working while today's analysis is still pending.
 - `EXEC_MAX_NET_EXPOSURE_PCT` (60): longs minus shorts, at entry prices, stays
   within this % of equity either way; an entry is sized down to fit.
 - `EXEC_MAX_PER_SECTOR` (3): at most this many same-direction positions per
-  sector (the ticker's supply-chain benchmark ETF: SMH, XLK, XLC, XLY, XLF,
-  XLV, XLE). Entries are taken best reward : risk first.
+  sector. The eight big-tech names (NVDA AMD AVGO MSFT AAPL AMZN GOOGL META)
+  count as one sector, BIG_TECH, since they move together; every other ticker's
+  sector is its supply-chain benchmark ETF (XLF, XLV, XLE, XLY, XLI, XLP, XLU,
+  XLB, XLRE). Entries are taken best reward : risk first.
 
 ### 2c. The supply-chain gate
 
-Each mapped ticker (all 12 on the watchlist) has a supply chain: suppliers,
+Each mapped ticker (all on the watchlist) has a supply chain: suppliers,
 manufacturers, customers and peers, including foreign listings, plus its
 geopolitical themes (`tradingagents/supplychain/chains.py`). These tickers are
 background only and are never traded. Each run's Supply Chain Analyst reads the
