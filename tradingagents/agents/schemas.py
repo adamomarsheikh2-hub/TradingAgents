@@ -250,16 +250,32 @@ class PortfolioDecision(BaseModel):
             "incorporate them; otherwise rely solely on the current analysis."
         ),
     )
+    entry_price: float | None = Field(
+        default=None,
+        description=(
+            "Entry price for the position this rating opens, in the quote currency. "
+            "For Buy/Overweight a long entry; for Underweight/Sell a short entry. Omit for Hold."
+        ),
+    )
+    stop_loss: float | None = Field(
+        default=None,
+        description=(
+            "Stop price for that position: BELOW the entry for a long (Buy/Overweight), "
+            "ABOVE the entry for a short (Underweight/Sell). Omit for Hold."
+        ),
+    )
     price_target: float | None = Field(
         default=None,
-        description="Optional target price in the instrument's quote currency.",
+        description=(
+            "Target price for that position: ABOVE the entry for a long, BELOW it for a short."
+        ),
     )
     time_horizon: str | None = Field(
         default=None,
         description="Optional recommended holding period, e.g. '3-6 months'.",
     )
 
-    @field_validator("price_target", mode="before")
+    @field_validator("price_target", "entry_price", "stop_loss", mode="before")
     @classmethod
     def _nullish_float_to_none(cls, v):
         return _coerce_optional_float(v)
@@ -282,8 +298,13 @@ def render_pm_decision(decision: PortfolioDecision) -> str:
     ]
     # Named even when absent: a missing line reads as a field nobody asked for,
     # so a reader cannot tell "no target" from "target not reported".
-    target = decision.price_target if decision.price_target is not None else "not provided"
-    parts.extend(["", f"**Price Target**: {target}"])
+    def _v(x):
+        return x if x is not None else "not provided"
+
+    # Labelled lines the execution layer reads as the trade's levels.
+    parts.extend(["", f"**Entry Price**: {_v(decision.entry_price)}"])
+    parts.extend(["", f"**Stop Loss**: {_v(decision.stop_loss)}"])
+    parts.extend(["", f"**Price Target**: {_v(decision.price_target)}"])
     parts.extend(["", f"**Time Horizon**: {decision.time_horizon or 'not provided'}"])
     return "\n".join(parts)
 

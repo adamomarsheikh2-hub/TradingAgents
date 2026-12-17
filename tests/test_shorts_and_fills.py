@@ -125,7 +125,8 @@ def test_a_short_is_stopped_when_the_high_reaches_the_stop():
 @pytest.mark.unit
 def test_a_new_buy_covers_a_short_and_overweight_covers_half():
     assert review_position(short_pos(), mkt(price=98), SHORTS, dec("BUY", ticker="AMD"))[0].kind == "EXIT"
-    trim = review_position(short_pos(), mkt(price=98), SHORTS, dec("OVERWEIGHT", ticker="AMD"))[0]
+    again = replace(dec("OVERWEIGHT", ticker="AMD"), previous_rating="BUY")
+    trim = review_position(short_pos(), mkt(price=98), SHORTS, again)[0]
     assert trim.kind == "TRIM" and trim.qty == 25 and trim.order["side"] == "buy"
 
 

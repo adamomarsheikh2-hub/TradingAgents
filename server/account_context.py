@@ -23,13 +23,13 @@ def contract(ticker: str, side: str | None, policy) -> list[str]:
         rows = [("Buy", "keep the long (the system does not add to positions)"),
                 ("Overweight", "keep the long"),
                 ("Hold", "keep the long; stops are managed by the rules"),
-                ("Underweight", "sell half of the long"),
+                ("Underweight", "sell half of the long if the previous analysis was also Underweight or Sell; otherwise keep it"),
                 ("Sell", "close the whole long")]
     elif side == "short":
         rows = [("Sell", "keep the short (the system does not add to positions)"),
                 ("Underweight", "keep the short"),
                 ("Hold", "keep the short; stops are managed by the rules"),
-                ("Overweight", "cover half of the short"),
+                ("Overweight", "cover half of the short if the previous analysis was also Overweight or Buy; otherwise keep it"),
                 ("Buy", "cover the whole short")]
     else:
         short = policy.allow_short

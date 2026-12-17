@@ -110,7 +110,13 @@ def levels_for(text: str, direction: str, price: float, atr_value: float | None,
     """
     parsed = parse_levels(text)
     if direction == "long":
-        lv = complete(parsed, price, atr_value, policy)
+        # A stop at or above the entry, or a target at or below it, was misread
+        # (often a level for a short or for someone trimming): drop it and let
+        # ATR fill it, as a short does.
+        e = parsed.entry or price
+        stop = parsed.stop if parsed.stop is not None and parsed.stop < e else None
+        target = parsed.target if parsed.target is not None and parsed.target > e else None
+        lv = complete(Levels(parsed.entry, stop, target, parsed.source), price, atr_value, policy)
         return lv, parsed.entry is not None
     e, s, t = parsed.entry, parsed.stop, parsed.target
     if e and s and s > e and (t is None or t < e):

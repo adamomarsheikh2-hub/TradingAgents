@@ -183,7 +183,8 @@ def test_stop_traded_means_exit():
 @pytest.mark.unit
 def test_a_new_sell_call_exits_and_underweight_trims_half():
     assert review_position(pos(), mkt(), P, decision(rating="SELL", trade_date=TODAY))[0].kind == "EXIT"
-    trim = review_position(pos(), mkt(), P, decision(rating="UNDERWEIGHT", trade_date=TODAY))[0]
+    again = replace(decision(rating="UNDERWEIGHT", trade_date=TODAY), previous_rating="UNDERWEIGHT")
+    trim = review_position(pos(), mkt(), P, again)[0]
     assert trim.kind == "TRIM" and trim.qty == 20
 
 

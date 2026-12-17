@@ -75,7 +75,8 @@ def size(fill: float, stop: float, weight: float, account: Account, policy: Poli
 
 
 def evaluate_entry(decision: Decision, market: Market, account: Account, policy: Policy,
-                   sector_of: dict[str, str] | None = None) -> Action:
+                   sector_of: dict[str, str] | None = None, trend: str | None = None) -> Action:
+    """``trend``: the market's trend, "up" or "down" (SPY against its average), None when unknown."""
     rating = decision.rating.upper()
     checks: list[Check] = []
     add = lambda rule, ok, detail: checks.append(Check(rule, bool(ok), detail))  # noqa: E731
@@ -112,6 +113,14 @@ def evaluate_entry(decision: Decision, market: Market, account: Account, policy:
             + ("" if policy.chain_gate else " (gate off)"))
     else:
         add("supply chain", True, "no supply-chain read for this ticker")
+
+    # Market trend: a trade against it is allowed, at a smaller size.
+    if direction and policy.trend_filter and trend in ("up", "down"):
+        against = (direction == "long") != (trend == "up")
+        if against:
+            weight *= policy.counter_trend_size
+        add("market trend", True, f"SPY in a {trend}trend ({policy.trend_ma_days}-day average)"
+            + (f": {direction} against it trades at {policy.counter_trend_size:.0%} of its size ({weight:.0%} overall)" if against else ""))
 
     # Sector cap: correlated names on the same side are one bet, not several.
     sector = (sector_of or {}).get(decision.ticker)

@@ -66,6 +66,11 @@ class Policy:
     chain_high_trail_atr: float = 1.5   # HIGH risk: an open long's stop tightens to this many ATRs under price
     # CRITICAL risk: no new longs, and open longs are closed.
 
+    # --- market trend (SPY against its moving average) ----------------------------
+    trend_filter: bool = True           # off: entries ignore the market's trend
+    trend_ma_days: int = 50             # SPY above this average = uptrend, below = downtrend
+    counter_trend_size: float = 0.5     # an entry against the trend trades at this fraction of its size
+
     # --- daily scan ----------------------------------------------------------------
     max_analyses_per_day: int = 4       # each full run costs ~30 minutes of model time
     watchlist: tuple = ()

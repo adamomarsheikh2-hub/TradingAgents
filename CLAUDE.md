@@ -130,7 +130,7 @@ the site is public to anyone with the link.**
 1. ~~**Site password**~~ built 2026-12-17 (see Website). Was: `SITE_PASSWORD` var, login page,
    30-day cookie, lock every page and API except `/health`, 5 tries then
    15-min lock. Keep RUN_PIN for runs/cancels.
-2. **Trading bug fixes** (offered, awaiting go-ahead):
+2. **Trading bug fixes** (2026-12-17: a, b, d, e built; c skipped by Adam "for now"):
    a. Longs blocked by misread levels (AVGO case): `complete()` keeps a parsed
       wrong-side stop; give longs the same ATR fallback as shorts and make the PM
       end with labelled Entry/Stop/Target lines.
@@ -138,7 +138,7 @@ the site is public to anyone with the link.**
       in a row before trimming; close remnants under $2,000.
    c. 3-day cooldown after a stop-out or target (META, JPM re-entries).
    d. ~~Big-tech cluster cap~~ done 2026-12-17 (max 3 same side).
-   e. Market-trend filter: SPY vs its 50-day average.
+   e. Market-trend filter: SPY vs its 50-day average (built: counter-trend entries at half size).
 3. **Diversification ideas** (undecided): long/short ranking vs market with net
    ±25%, broader watchlist (energy, healthcare, staples, banks, TLT, GLD,
    EFA/EEM) with correlation caps, earnings/event calendar, volatility sizing.

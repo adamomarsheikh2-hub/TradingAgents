@@ -49,7 +49,8 @@ def _same_order(order: dict, w: dict) -> bool:
 
 
 def daily_plan(account: Account, decisions: dict[str, Decision], markets: dict[str, Market], policy: Policy, today: str,
-               working: dict[str, dict] | None = None, sector_of: dict[str, str] | None = None) -> dict:
+               working: dict[str, dict] | None = None, sector_of: dict[str, str] | None = None,
+               trend: str | None = None) -> dict:
     """``working``: unfilled entry orders by symbol (direction, qty, limit, stop, target, placed).
     ``sector_of``: ticker -> sector, for the sector cap."""
     actions, queue = [], []
@@ -105,7 +106,7 @@ def daily_plan(account: Account, decisions: dict[str, Decision], markets: dict[s
         w = working.get(d.ticker)
         if w:
             release(d.ticker)
-        action = evaluate_entry(d, market, sim, policy, sector_of)
+        action = evaluate_entry(d, market, sim, policy, sector_of, trend=trend)
         stale = any(c.rule == "decision is fresh" and not c.ok for c in action.checks)
         if w and action.kind == ENTER and _same_order(action.order, w):
             hold(d.ticker, w)
@@ -149,6 +150,7 @@ def daily_plan(account: Account, decisions: dict[str, Decision], markets: dict[s
         "actions": [a.to_dict() for a in actions],
         "analyse": ordered[: policy.max_analyses_per_day],
         "analyse_later": ordered[policy.max_analyses_per_day:],
+        "trend": trend,
         "exposure": {
             "equity": account.equity, "gross_before": round(account.gross_exposure, 2),
             "net_after": round(sum(p.sign * p.qty * p.avg_price for p in sim.positions), 2),

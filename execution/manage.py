@@ -58,9 +58,17 @@ def review_position(pos: Position, market: Market, policy: Policy, decision: Dec
             return [Action(EXIT, pos.ticker, f"New {rating} call against the {pos.side}: close at market ({r_now:+.2f}R)", pos.qty,
                            close(pos.qty, f"{rating.lower()} rating"), [state])]
         if rating == half:
-            qty = max(1, int(pos.qty // 2))
-            return [Action(TRIM, pos.ticker, f"New {rating} call against the {pos.side}: close half ({qty})", qty,
-                           close(qty, f"{rating.lower()} rating"), [state])]
+            # One mild call against is often noise: trim only when the call before it
+            # was against the position too, so flip-flopping ratings don't whittle it away.
+            if (decision.previous_rating or "").upper() not in (full, half):
+                state = note("confirm", True, f"first {rating} against the {pos.side}; trims if the next analysis agrees")
+            else:
+                qty = max(1, int(pos.qty // 2))
+                if (pos.qty - qty) * price < policy.min_trade_value:   # no remnant too small to matter
+                    return [Action(EXIT, pos.ticker, f"{rating} again against the {pos.side}: close it all (half would leave under ${policy.min_trade_value:,.0f})",
+                                   pos.qty, close(pos.qty, f"{rating.lower()} rating"), [state])]
+                return [Action(TRIM, pos.ticker, f"{rating} again against the {pos.side}: close half ({qty})", qty,
+                               close(qty, f"{rating.lower()} rating"), [state])]
         # The supply chain breaking under a long: get out before it shows in the price.
         chain = (decision.chain_risk or "").upper()
         if long and policy.chain_gate and chain == "CRITICAL":

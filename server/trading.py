@@ -34,8 +34,9 @@ def latest_decisions(manager) -> dict[str, Decision]:
         d = next((e for e in reversed(run.events) if e["type"] == "decision"), None)
         if d:
             chain = next((e.get("level") or "" for e in run.events if e["type"] == "chain_risk"), "")
+            before = latest.get(run.ticker)
             latest[run.ticker] = Decision(run.ticker, str(d.get("rating") or "").upper(), d.get("text", ""), run.trade_date, run.id,
-                                          chain_risk=chain)
+                                          chain_risk=chain, previous_rating=before.rating if before else "")
     return latest
 
 
@@ -65,6 +66,20 @@ def sectors(tickers) -> dict[str, str]:
     return out
 
 
+def market_trend(policy, today: str) -> str | None:
+    """"up" when SPY closed above its moving average, "down" below, None when unknown or off."""
+    if not policy.trend_filter:
+        return None
+    try:
+        with run_config(DEFAULT_CONFIG.copy()):
+            closes = [float(c) for c in load_ohlcv("SPY", today)["Close"].tail(policy.trend_ma_days) if c == c]
+    except Exception:   # no data: trade without the filter rather than not at all
+        return None
+    if len(closes) < policy.trend_ma_days:
+        return None
+    return "up" if closes[-1] >= sum(closes) / len(closes) else "down"
+
+
 def build_plan(manager, policy, broker, today: str | None = None) -> dict:
     today = today or market_today()
     account = broker.account()
@@ -72,7 +87,8 @@ def build_plan(manager, policy, broker, today: str | None = None) -> dict:
     working = broker.working_entries() if hasattr(broker, "working_entries") else {}
     tickers = set(latest) | {p.ticker for p in account.positions} | set(working)
     markets, missing = markets_for(tickers, policy, today)
-    result = daily_plan(account, latest, markets, policy, today, working=working, sector_of=sectors(tickers))
+    result = daily_plan(account, latest, markets, policy, today, working=working, sector_of=sectors(tickers),
+                        trend=market_trend(policy, today))
     result["missing_prices"] = missing
     result["prices"] = {t: m.price for t, m in markets.items()}
     result["account"] = {"equity": account.equity, "buying_power": account.buying_power, "peak_equity": account.peak_equity,

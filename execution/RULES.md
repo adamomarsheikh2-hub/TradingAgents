@@ -96,8 +96,8 @@ rating will be executed for that position:
 | Position | Buy | Overweight | Hold | Underweight | Sell |
 |---|---|---|---|---|---|
 | Flat | long, full size | long, 75% | no trade | short, 75% | short, full size |
-| Long | keep | keep | keep | sell half | close |
-| Short | cover all | cover half | keep | keep | keep |
+| Long | keep | keep | keep | sell half (2nd in a row) | close |
+| Short | cover all | cover half (2nd in a row) | keep | keep | keep |
 
 So a rating is a decision for this account, not advice for every kind of
 holder. (Without it the model hedged: "trim if you hold it, stay flat if not",
@@ -120,6 +120,13 @@ working while today's analysis is still pending.
   count as one sector, BIG_TECH, since they move together; every other ticker's
   sector is its supply-chain benchmark ETF (XLF, XLV, XLE, XLY, XLI, XLP, XLU,
   XLB, XLRE). Entries are taken best reward : risk first.
+
+### 2b-5. The market trend
+
+- `EXEC_TREND_FILTER` (on): SPY's close against its `EXEC_TREND_MA_DAYS` (50)
+  day average sets the trend. An entry against it (a long in a downtrend, a
+  short in an uptrend) is still allowed, at `EXEC_COUNTER_TREND_SIZE` (0.5) of
+  its size. With no SPY data the filter steps aside.
 
 ### 2c. The supply-chain gate
 
@@ -163,7 +170,7 @@ Checked in this order:
 Shorts follow the same rules mirrored: "up" means in the trade's favour.
 
 1. **Stop traded** (a long's low, or a short's high, reaches the stop) → **EXIT**. The broker's stop order has already done it; the plan records it.
-2. **A new call against the position:** for a long, Sell → **EXIT** and Underweight → **TRIM** half; for a short, Buy → **EXIT** (cover) and Overweight → **TRIM** half. Any other call keeps the position (no adding).
+2. **A new call against the position:** for a long, Sell → **EXIT** and Underweight → **TRIM** half; for a short, Buy → **EXIT** (cover) and Overweight → **TRIM** half. The half-trim needs two calls against in a row (this analysis and the one before); a single one is held as noise. If the half left would be under `EXEC_MIN_TRADE_VALUE`, the whole position closes instead. Any other call keeps the position (no adding).
 3. **Target reached** → **TRIM** 50%; the rest trails.
 4. **Stop moves, only ever tighter** (up for a long, down for a short):
    - At +1R, the stop goes to **breakeven** (entry).

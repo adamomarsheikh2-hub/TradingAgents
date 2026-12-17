@@ -53,7 +53,7 @@ def test_a_held_position_is_described_and_ratings_act_on_it():
     assert "long 50 shares at an average 150.00, stop 140.00, target 170.00" in text
     assert "- Underweight: sell half of the long" in text and "- Sell: close the whole long" in text
     short = contract("AMD", "short", P)
-    assert "- Buy: cover the whole short" in short and "- Overweight: cover half of the short" in short
+    assert "- Buy: cover the whole short" in short and any(l.startswith("- Overweight: cover half of the short if") for l in short)
     assert "no trade (shorting is off)" in "\n".join(contract("AMD", None, replace(P, allow_short=False)))
 
 
