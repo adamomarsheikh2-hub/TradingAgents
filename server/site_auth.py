@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 COOKIE = "ta_session"
 MAX_AGE = 30 * 24 * 3600
 TRIES, LOCK_SECONDS = 5, 15 * 60
+GLOBAL_TRIES = 20          # wrong tries from all addresses together before everyone waits
 OPEN = ("/health", "/login")
 _fails: dict[str, list[float]] = {}
 
@@ -40,18 +41,25 @@ def valid(token: str | None, now: float | None = None) -> bool:
         return False
     exp, sig = token.split(".", 1)
     good = hmac.new(_key(), exp.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(sig, good) and exp.isdigit() and int(exp) > (now or time.time())
+    return hmac.compare_digest(sig.encode("utf-8", "replace"), good.encode()) and exp.isdigit() and int(exp) > (now or time.time())
 
 
 def _client(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for", "")
-    return fwd.split(",")[0].strip() or (request.client.host if request.client else "?")
+    # The proxy appends the real address last; anything before it the client can forge.
+    fwd = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    return fwd[-1] if fwd else (request.client.host if request.client else "?")
 
 
 def _locked(ip: str, now: float) -> int:
-    """Seconds left on this address's lock, 0 if none."""
-    recent = [t for t in _fails.get(ip, []) if now - t < LOCK_SECONDS]
-    _fails[ip] = recent
+    """Seconds left on this address's lock (or the global one), 0 if none."""
+    for key in list(_fails):                      # forget old failures, so the table can't grow
+        _fails[key] = [t for t in _fails[key] if now - t < LOCK_SECONDS]
+        if not _fails[key]:
+            del _fails[key]
+    everyone = sorted(t for ts in _fails.values() for t in ts)
+    if len(everyone) >= GLOBAL_TRIES:
+        return int(LOCK_SECONDS - (now - everyone[-GLOBAL_TRIES]))
+    recent = _fails.get(ip, [])
     return int(LOCK_SECONDS - (now - recent[0])) if len(recent) >= TRIES else 0
 
 
@@ -84,7 +92,7 @@ async def login(request: Request):
     supplied = (parse_qs(form).get("password") or [""])[0].strip()
     if not hmac.compare_digest(supplied.encode(), _password().encode()):
         _fails.setdefault(ip, []).append(now)
-        left = TRIES - len(_fails[ip])
+        left = min(TRIES - len(_fails[ip]), GLOBAL_TRIES - sum(len(v) for v in _fails.values()))
         return page(f"Wrong password. {left} tr{'y' if left == 1 else 'ies'} left." if left > 0
                     else "Too many wrong tries. Locked for 15 min.")
     _fails.pop(ip, None)

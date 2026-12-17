@@ -42,8 +42,10 @@ logger = logging.getLogger(__name__)
 
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 USAGE_LIMIT_MARK = "CLAUDE_USAGE_LIMIT"
-_LIMIT_RE = re.compile(r"usage limit|rate limit|limit reached|limit will reset|out of (extra )?usage|hit your limit", re.I)
-_TRANSIENT_RE = re.compile(r"overloaded|529|500|502|503|timeout|timed out|connection|ECONNRESET", re.I)
+# The plan's own limit (waits hours) vs a short rate limit or outage (retry).
+_LIMIT_RE = re.compile(r"usage limit|limit will reset|limit reached|out of (extra )?usage|hit your (usage )?limit", re.I)
+_TRANSIENT_RE = re.compile(r"overloaded|rate.?limit|\b(429|500|502|503|529)\b|timeout|timed out|connection|ECONNRESET", re.I)
+_AUTH_RE = re.compile(r"no_credential|Not logged in|\b401\b|invalid.{0,20}token|authentication", re.I)
 
 
 class ClaudeUsageLimit(RuntimeError):
@@ -164,6 +166,9 @@ class ChatClaudeCode(BaseChatModel):
         if cc_tools:
             system += tool_instructions(cc_tools)
             schema = tool_schema(cc_tools)
+        if schema is not None:   # stated in the prompt too, in case --json-schema is not honoured
+            system += ("\n\n## Answer format\nReply with only one JSON object matching this JSON Schema, no prose around it:\n"
+                       + json.dumps(schema))
         data = self._call(system, prompt, schema)
 
         structured = data.get("structured_output")
@@ -217,7 +222,7 @@ class ChatClaudeCode(BaseChatModel):
                 if schema is not None:
                     cmd += ["--json-schema", json.dumps(schema)]
                 try:
-                    proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                    proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                           timeout=self.timeout, cwd=work, env=self._env())
                     out = proc.stdout.strip()
                     data = json.loads(out[out.find("{"):]) if "{" in out else {}
@@ -232,9 +237,9 @@ class ChatClaudeCode(BaseChatModel):
                     data, error = {}, f"unreadable output: {proc.stdout[-500:]} {proc.stderr[-300:]}"
             if error is None:
                 return data
-            if data.get("api_error_status") == 429 or _LIMIT_RE.search(error):
+            if _LIMIT_RE.search(error):
                 raise ClaudeUsageLimit(error[:400])
-            if "no_credential" in error or "Not logged in" in error or "401" in error:
+            if _AUTH_RE.search(error):
                 raise RuntimeError(f"Claude Code could not sign in (check {TOKEN_ENV}): {error[:300]}")
             if attempt < self.max_retries and _TRANSIENT_RE.search(error):
                 attempt += 1

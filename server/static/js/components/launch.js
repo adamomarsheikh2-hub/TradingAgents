@@ -26,7 +26,7 @@ export function render() {
         inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="one-time-code" placeholder="6 digits" title="The 6-digit RUN_PIN set in Railway"></label>
       ${state.config && !state.config.pin_set ? `<div class="alert">No PIN is set yet. Add RUN_PIN (6 digits) to the Railway variables, then reload.</div>` : ""}
       ${error ? `<div class="alert">${esc(error)}</div>` : ""}
-      <p class="note">A full run takes 10 to 30 minutes and uses model credits. Crypto skips the fundamentals analyst; tickers without a mapped supply chain skip that analyst.</p>
+      <p class="note">A full run takes 10 to 30 minutes and uses your Claude plan's usage. Crypto skips the fundamentals analyst; tickers without a mapped supply chain skip that analyst.</p>
     </div>
     <footer><button type="button" class="btn" data-action="close-launch">Cancel</button><button class="btn primary" ${busy ? "disabled" : ""}>${busy ? "Starting…" : "Start run"}</button></footer>
   </form>`;

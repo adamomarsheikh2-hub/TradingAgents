@@ -47,7 +47,9 @@ export function accountStrip() {
     { k: "Open positions", v: String(b.positions?.length ?? plan?.account?.positions ?? "—"), s: plan ? `Max ${plan.policy.max_open_positions}` : "" },
     { k: "Planned entries", v: String(plan ? plan.actions.filter((a) => a.kind === "ENTER").length : "—"), s: plan ? `Leverage after ${plan.exposure.leverage_after ?? 0}×` : "" },
     { k: "Agents", v: live ? `Running ${esc(live.ticker)}` : "Idle", s: live ? "Live run in progress" : state.runs[0] ? `Last run ${ago(state.runs[0].created)}` : "" },
-    { k: "Model credits", v: llm?.balance != null ? usd(llm.balance) : "—", tone: llm?.balance != null && llm.balance < 3 ? "warn" : "", s: llm?.runs_left != null ? `About ${llm.runs_left} runs left` : "" },
+    llm?.provider === "claude_code"
+      ? { k: "Models", v: "Claude Max", s: `${esc(llm.deep_model || "")} via Claude Code` }
+      : { k: "Model credits", v: llm?.balance != null ? usd(llm.balance) : "—", tone: llm?.balance != null && llm.balance < 3 ? "warn" : "", s: llm?.runs_left != null ? `About ${llm.runs_left} runs left` : "" },
   ]);
 }
 

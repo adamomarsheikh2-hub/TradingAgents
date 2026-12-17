@@ -32,7 +32,7 @@ def _snapshots(app_module) -> dict:
         "broker.json": lambda: app_module.broker_status(),
         "pnl_1year.json": lambda: app_module.pnl("1A"),
         "equity_1year.json": lambda: app_module.equity("1A"),
-        "decisions.json": lambda: app_module.decisions(),
+        "decisions.json": lambda: app_module.list_decisions(),
         "runs.json": lambda: app_module.list_runs(),
         "autopilot.json": lambda: app_module.autopilot_status(),
         "policy.json": lambda: app_module.policy(),
@@ -64,7 +64,9 @@ def _stores() -> list[Path]:
     results = Path(DEFAULT_CONFIG["results_dir"])
     memory = Path(DEFAULT_CONFIG["memory_log_path"])
     paths = [results, memory.parent if memory.parent.name == "memory" else memory]
-    return [p for p in paths if p.exists()]
+    paths = [p for p in paths if p.exists()]
+    # A store inside another is covered by it: don't visit it twice.
+    return [p for p in paths if not any(o != p and p.resolve().is_relative_to(o.resolve()) for o in paths)]
 
 
 @router.get("/api/admin/archive")
@@ -96,7 +98,15 @@ def wipe(x_app_password: str | None = Header(default=None)):
         raise HTTPException(409, "An analysis or the nightly cycle is running. Wipe after it finishes.")
     cache = Path(DEFAULT_CONFIG["data_cache_dir"]).resolve()
     removed = []
-    for root in _stores():
+    try:
+        _wipe(_stores(), cache, removed)
+    finally:
+        app_module.manager.runs.clear()
+    return {"wiped": removed}
+
+
+def _wipe(stores, cache: Path, removed: list) -> None:
+    for root in stores:
         if root.is_file():
             root.unlink()
         else:
@@ -106,5 +116,3 @@ def wipe(x_app_password: str | None = Header(default=None)):
                     continue
                 shutil.rmtree(child) if child.is_dir() else child.unlink()
         removed.append(str(root))
-    app_module.manager.runs.clear()
-    return {"wiped": removed}
