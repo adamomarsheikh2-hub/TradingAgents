@@ -71,3 +71,12 @@ def test_site_cookie_and_lockout(monkeypatch):
     assert not site_auth.valid(site_auth.make_token(now=1000), now=2000)
     site_auth._fails["1.2.3.4"] = [100.0] * 5
     assert site_auth._locked("1.2.3.4", 200) > 0 and site_auth._locked("1.2.3.4", 100 + site_auth.LOCK_SECONDS + 1) == 0
+
+
+@pytest.mark.unit
+def test_site_lock_off_opens_reads_only(monkeypatch):
+    from server import site_auth
+    monkeypatch.delenv("SITE_LOCK", raising=False)
+    assert not site_auth.unlocked()
+    monkeypatch.setenv("SITE_LOCK", "off")
+    assert site_auth.unlocked()

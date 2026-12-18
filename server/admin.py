@@ -70,8 +70,10 @@ def _stores() -> list[Path]:
 
 
 @router.get("/api/admin/archive")
-def archive():
+def archive(x_app_password: str | None = Header(default=None)):
     from . import app as app_module
+
+    app_module._check_password(x_app_password, required=True)
 
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
     tmp = Path(tempfile.mkdtemp())

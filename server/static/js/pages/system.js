@@ -37,10 +37,21 @@ export function render() {
     <div class="mt">${panel("News feed check", newsCheck(), { aside: "No model cost" })}</div>
     <div class="mt">${panel("Archive and reset", `<div class="toolbar" style="margin:0">
         <span class="note grow">Download every run, report, decision, trade and P&amp;L stat as one zip. Wipe deletes them from the server (needs the run PIN); download first.</span>
-        <a class="btn" href="/api/admin/archive">Download archive</a>
+        <button class="btn" data-action="archive">Download archive</button>
         <button class="btn" data-action="wipe-all">Wipe history</button>
       </div>`)}</div>
     <div class="mt"><a class="btn" href="/logout">Sign out</a></div>`;
+}
+
+export async function downloadArchive() {
+  const pin = prompt("Run PIN");
+  if (!pin) return;
+  const res = await fetch("/api/admin/archive", { headers: { "X-App-Password": pin } });
+  if (!res.ok) { const b = await res.json().catch(() => ({})); return alert(`No archive: ${b.detail || res.status}`); }
+  const name = (res.headers.get("Content-Disposition") || "").match(/filename="?([^";]+)/)?.[1] || "tradingagents-archive.zip";
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(await res.blob()), download: name });
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 export async function wipeAll() {

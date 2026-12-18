@@ -107,10 +107,15 @@ def logout():
     return resp
 
 
+def unlocked() -> bool:
+    """SITE_LOCK=off opens every page and read; runs, cancels, wipe and archive keep the PIN."""
+    return (os.getenv("SITE_LOCK") or "").strip().lower() in ("off", "0", "no", "false")
+
+
 async def guard(request: Request, call_next):
     """Middleware: let signed-in browsers and the open paths through."""
     path = request.url.path
-    if path in OPEN or valid(request.cookies.get(COOKIE)):
+    if unlocked() or path in OPEN or valid(request.cookies.get(COOKIE)):
         return await call_next(request)
     if path.startswith("/api/"):
         return JSONResponse({"detail": "Sign in first."}, status_code=401)
