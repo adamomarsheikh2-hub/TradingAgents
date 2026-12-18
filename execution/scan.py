@@ -20,6 +20,7 @@ from .manage import review_position
 from .models import (
     CANCEL,
     ENTER,
+    HOLD,
     ORDER,
     REANALYSE,
     WORKING,
@@ -60,7 +61,11 @@ def daily_plan(account: Account, decisions: dict[str, Decision], markets: dict[s
         market = markets.get(pos.ticker)
         if not market:
             continue
-        for action in review_position(pos, market, policy, decisions.get(pos.ticker)):
+        try:
+            reviewed = review_position(pos, market, policy, decisions.get(pos.ticker))
+        except Exception as exc:   # one broken record must not stop the whole plan
+            reviewed = [Action(HOLD, pos.ticker, f"Hold: could not review ({type(exc).__name__}: {exc})", 0, None, [])]
+        for action in reviewed:
             actions.append(action)
             if action.kind == REANALYSE:
                 queue.append(pos.ticker)

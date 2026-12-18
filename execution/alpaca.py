@@ -198,7 +198,7 @@ class AlpacaBroker:
             stop = self._live_stop(sym, side) or meta.get("stop") or avg * (0.9 if side == "long" else 1.1)
             positions.append(Position(
                 ticker=sym, qty=abs(_f(p.get("qty"))), avg_price=avg, stop=stop, target=meta.get("target"),
-                initial_stop=meta.get("initial_stop", stop), opened=meta.get("opened", date.today().isoformat()),
+                initial_stop=meta.get("initial_stop") or stop, opened=meta.get("opened", date.today().isoformat()),
                 high=_best(meta.get("high"), _f(p.get("current_price")), side), scaled_out=meta.get("scaled_out", False),
                 last_analysis=meta.get("last_analysis"), last_analysis_price=meta.get("last_analysis_price"), side=side))
         return Account(equity=equity, cash=_f(a.get("cash")), buying_power=_f(a.get("buying_power")),

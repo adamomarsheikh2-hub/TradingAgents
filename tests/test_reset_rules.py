@@ -45,3 +45,28 @@ def test_counter_trend_entries_are_half_size():
     with_trend = evaluate_entry(d, m, ACCOUNT, pol, trend="up")
     against = evaluate_entry(d, m, ACCOUNT, pol, trend="down")
     assert against.qty == pytest.approx(with_trend.qty / 2, abs=1)
+
+
+@pytest.mark.unit
+def test_a_position_with_no_stop_record_uses_its_live_stop():
+    pos = Position("NVDA", 10, 100.0, 110.0, None, None, "2026-11-10", side="short")
+    assert pos.risk_per_share == 10 and pos.r_multiple(95.0) == 0.5
+
+
+@pytest.mark.unit
+def test_wipe_keeps_the_ran_today_marker(tmp_path, monkeypatch):
+    pytest.importorskip("fastapi")
+    from server import admin, app as app_module
+    from server.autopilot import Autopilot
+
+    pilot = Autopilot(app_module.manager, env={}, state_path=tmp_path / "execution" / "autopilot.json")
+    pilot._save({"last_done": "2026-12-17", "attempts": {"2026-12-17": 2}, "log": [{"msg": "x"}], "last_summary": {}})
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "r1.json").write_text("{}")
+    monkeypatch.setitem(admin.DEFAULT_CONFIG, "results_dir", str(tmp_path))
+    monkeypatch.setitem(admin.DEFAULT_CONFIG, "memory_log_path", str(tmp_path / "memory" / "m.md"))
+    monkeypatch.setitem(admin.DEFAULT_CONFIG, "data_cache_dir", str(tmp_path / "cache"))
+    monkeypatch.setattr(app_module, "autopilot", pilot)
+    monkeypatch.setenv("RUN_PIN", "123456")
+    admin.wipe("123456")
+    assert not (tmp_path / "runs").exists() and pilot.state()["last_done"] == "2026-12-17" and pilot.state()["log"] == []

@@ -98,10 +98,15 @@ def wipe(x_app_password: str | None = Header(default=None)):
         raise HTTPException(409, "An analysis or the nightly cycle is running. Wipe after it finishes.")
     cache = Path(DEFAULT_CONFIG["data_cache_dir"]).resolve()
     removed = []
+    pilot = app_module.autopilot
+    kept = pilot.state() if pilot else {}
     try:
         _wipe(_stores(), cache, removed)
     finally:
         app_module.manager.runs.clear()
+        if pilot:   # keep "already ran today", or the cycle would start again at once
+            pilot._save({"last_done": kept.get("last_done"), "attempts": kept.get("attempts", {}),
+                         "log": [], "last_summary": None})
     return {"wiped": removed}
 
 

@@ -24,7 +24,8 @@ class Position:
 
     @property
     def risk_per_share(self) -> float:
-        return max(1e-9, (self.avg_price - self.initial_stop) * self.sign)
+        first = self.initial_stop if self.initial_stop is not None else self.stop   # no record: the live stop stands in
+        return max(1e-9, (self.avg_price - first) * self.sign)
 
     def r_multiple(self, price: float) -> float:
         return (price - self.avg_price) * self.sign / self.risk_per_share
