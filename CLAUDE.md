@@ -89,7 +89,7 @@ History: Qwen (403 on automated runs) -> DeepSeek -> Kimi + Haiku (current, 12/1
 - Entries are Alpaca GTC bracket orders (stop + target held at broker);
   unfilled after 3 trading sessions -> cancelled. Breakeven at +1R, then 2.5 ATR
   trail, half off at target, 20-day time stop, losing-streak risk halving,
-  re-analyse every 5 days. Supply-chain gate: HIGH = half-size longs,
+  re-analyse every 5 days. Entry guard: waiting entries cancelled on a 2 ATR day move or earnings within 1 trading day (RULES.md). Supply-chain gate: HIGH = half-size longs,
   CRITICAL = no longs / close longs.
 - Watchlist (13, in `EXEC_WATCHLIST`; all have supply-chain maps): NVDA MSFT
   AAPL AMZN GOOGL JPM LLY XOM CAT PG NEE FCX PLD. Diversified on 2026-12-17

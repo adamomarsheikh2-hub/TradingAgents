@@ -20,6 +20,7 @@ import requests
 from .models import Account, Position
 
 PAPER_URL = "https://paper-api.alpaca.markets"
+DATA_URL = "https://data.alpaca.markets"
 MARKET_TZ = ZoneInfo("America/New_York")
 PREFIX = "ta-"   # client order ids this system placed
 # Order states that can still fill; "held" is a bracket's waiting stop leg.
@@ -142,6 +143,22 @@ class AlpacaBroker:
         h = self._call("GET", "/v2/account/portfolio/history", params={"period": period, "timeframe": "1D"}) or {}
         return [{"d": datetime.fromtimestamp(t, MARKET_TZ).date().isoformat(), "equity": e}
                 for t, e in zip(h.get("timestamp") or [], h.get("equity") or [], strict=False) if e is not None]
+
+    def quotes(self, symbols) -> dict[str, dict]:
+        """Last price and previous close per symbol, from Alpaca's free (IEX) data feed."""
+        symbols = sorted({s.upper() for s in symbols})
+        if not symbols:
+            return {}
+        res = self.http.get(DATA_URL + "/v2/stocks/snapshots", params={"symbols": ",".join(symbols), "feed": "iex"}, timeout=20)
+        if res.status_code >= 400:
+            raise AlpacaError(f"Alpaca data {res.status_code}: {res.text[:200]}")
+        out = {}
+        for sym, snap in (res.json() or {}).items():
+            last = _f((snap.get("latestTrade") or {}).get("p")) or _f((snap.get("dailyBar") or {}).get("c"))
+            prev = _f((snap.get("prevDailyBar") or {}).get("c"))
+            if last and prev:
+                out[sym] = {"last": last, "prev_close": prev}
+        return out
 
     def is_trading_day(self, day: str) -> bool:
         """Whether the US market opens on ``day`` (weekends and holidays don't)."""

@@ -22,7 +22,9 @@ from datetime import date, datetime, timedelta
 from execution import load_policy
 from execution.execute import execute_plan
 
-from .trading import MARKET_TZ, build_plan, execution_dir, make_broker
+from execution.guard import guard_reasons
+
+from .trading import MARKET_TZ, build_plan, earnings_dates, execution_dir, make_broker, markets_for
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3          # per day, so a broken broker can't loop all night
@@ -118,6 +120,8 @@ class Autopilot:
                     self.cycle(extra)
                 elif self.due():
                     self.cycle()
+                elif self.guard_due():
+                    self.guard()
             except Exception as exc:   # never let the thread die
                 logger.exception("autopilot cycle failed")
                 self.log(f"cycle failed: {type(exc).__name__}: {exc}")
@@ -177,6 +181,11 @@ class Autopilot:
             self.phase = "executing"
             plan = build_plan(self.manager, policy, broker, today)
             results = execute_plan(broker, plan)
+            if policy.guard_entries:   # nothing new goes in right before earnings
+                try:
+                    self.guard(today, checks=("earnings",))
+                except Exception as exc:
+                    self.log(f"guard failed: {type(exc).__name__}: {exc}")
             for r in results:
                 self.log(f"{r['kind']} {r['symbol']}: {r['status']}", detail=r["detail"] if isinstance(r["detail"], str) else r["detail"].get("event"))
             # Only now mark the names as freshly analysed, so today's calls were acted on first.
@@ -191,6 +200,40 @@ class Autopilot:
         finally:
             self.phase = "idle"
             self.lock.release()
+
+    # ----------------------------------------------------------- entry guard
+    def guard_due(self) -> bool:
+        """Market hours on a weekday, every EXEC_GUARD_EVERY_MIN minutes, never during a cycle."""
+        policy = load_policy(self.env)
+        now = self.now()
+        if not (self.enabled and policy.guard_entries and now.weekday() < 5 and (9, 30) <= (now.hour, now.minute) < (16, 0)):
+            return False
+        if self.lock.locked():
+            return False
+        last = getattr(self, "_guard_at", None)
+        return last is None or (now - last).total_seconds() >= policy.guard_every_min * 60
+
+    def guard(self, today: str | None = None, checks=("move", "earnings")) -> list[str]:
+        """Cancel waiting entries whose stock gapped or moved hard, or reports earnings soon."""
+        self._guard_at = self.now()
+        policy = load_policy(self.env)
+        broker = make_broker(policy)
+        if not hasattr(broker, "working_entries"):
+            return []
+        working = broker.working_entries()
+        if not working:
+            return []
+        today = today or self.now().date().isoformat()
+        symbols = list(working)
+        quotes = broker.quotes(symbols) if "move" in checks and hasattr(broker, "quotes") else {}
+        atrs = {t: m.atr for t, m in markets_for(symbols, policy, today)[0].items()} if quotes else {}
+        reasons = guard_reasons(working, quotes, atrs, earnings_dates(symbols, today), policy, today, checks)
+        cancelled = []
+        for sym, why in reasons.items():
+            if broker.cancel_entries([sym], reason=f"guard: {why}"):
+                cancelled.append(sym)
+                self.log(f"guard cancelled {sym} entry: {why}")
+        return cancelled
 
     def _finish(self, today: str, summary: dict) -> dict:
         s = self.state()

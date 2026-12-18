@@ -218,3 +218,19 @@ Weekends and market holidays (from Alpaca's calendar) are skipped. A restart mid
 
 - Earnings and event blackouts (no new entries just before earnings).
 - Live trading.
+
+## Entry guard (all day, no model calls)
+
+Every 15 minutes in market hours (`EXEC_GUARD_EVERY_MIN`), each waiting entry
+order is checked and cancelled if:
+
+- its stock has moved 2 ATR or more since the previous close, either way
+  (`EXEC_GUARD_MOVE_ATR`): something happened the analysis didn't see;
+- the company reports earnings within 1 trading day (`EXEC_GUARD_EARNINGS_DAYS`,
+  dates from Yahoo).
+
+The earnings check also runs right after the evening plan, so no new entry
+waits into earnings. Held positions and their stops are never touched; the
+next evening's analysis decides afresh. `EXEC_GUARD_ENTRIES=off` turns it off.
+Limit: an order that fills in the first minutes after the open, before the
+first check, is not caught.

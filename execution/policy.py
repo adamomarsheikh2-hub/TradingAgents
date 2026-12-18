@@ -71,6 +71,12 @@ class Policy:
     trend_ma_days: int = 50             # SPY above this average = uptrend, below = downtrend
     counter_trend_size: float = 0.5     # an entry against the trend trades at this fraction of its size
 
+    # --- entry guard (all day, code only: no model calls) ---------------------------
+    guard_entries: bool = True          # off: waiting entry orders are only re-judged in the evening
+    guard_move_atr: float = 2.0         # cancel a waiting entry when its stock moves this many ATRs in a day
+    guard_earnings_days: int = 1        # ...or when earnings fall within this many trading days
+    guard_every_min: int = 15           # how often the guard looks during market hours
+
     # --- daily scan ----------------------------------------------------------------
     max_analyses_per_day: int = 4       # each full run costs ~30 minutes of model time
     watchlist: tuple = ()

@@ -95,3 +95,26 @@ def build_plan(manager, policy, broker, today: str | None = None) -> dict:
                          "positions": len(account.positions), "halted": account.halted}
     result["policy"] = policy.to_dict()
     return result
+
+
+_EARNINGS: dict[str, tuple[str, str | None]] = {}   # ticker -> (day fetched, next earnings date)
+
+
+def earnings_dates(tickers, today: str) -> dict[str, str]:
+    """Each ticker's next earnings date (YYYY-MM-DD) from Yahoo, fetched once a day; unknown ones are left out."""
+    out = {}
+    for t in tickers:
+        if _EARNINGS.get(t, ("",))[0] != today:
+            nxt = None
+            try:
+                import yfinance as yf
+
+                cal = yf.Ticker(t).calendar or {}
+                days = sorted(str(d)[:10] for d in (cal.get("Earnings Date") or []) if str(d)[:10] >= today)
+                nxt = days[0] if days else None
+            except Exception:   # no date is no guard, never a crash
+                nxt = None
+            _EARNINGS[t] = (today, nxt)
+        if _EARNINGS[t][1]:
+            out[t] = _EARNINGS[t][1]
+    return out
