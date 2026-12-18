@@ -142,3 +142,15 @@ def test_tickers_whose_supply_chain_raised_an_alarm_are_analysed_first(pilot, mo
     p.cycle()
     assert [t for t, _ in manager.started] == ["AAPL", "NVDA"]
     assert any("supply chains scanned" in entry["msg"] and "AAPL ALERT" in entry["msg"] for entry in p.state()["log"])
+
+
+@pytest.mark.unit
+def test_run_now_is_one_extra_cycle_that_leaves_the_normal_one(pilot):
+    manager = FakeManager()
+    p, _ = pilot(now=FRI_BEFORE, env={**ON, "EXEC_RUN_NOW": "2026-11-19"}, manager=manager)
+    assert p.run_now() == "2026-11-19" and not p.due()
+    p.cycle(p.run_now())
+    assert manager.started[0] == ("NVDA", "2026-11-19")
+    assert p.run_now() is None and p.state().get("last_done") is None
+    later, _ = pilot(env={**ON, "EXEC_RUN_NOW": "2026-11-19"})
+    assert later.run_now() is None and later.due()

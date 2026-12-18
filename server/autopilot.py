@@ -17,7 +17,7 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from execution import load_policy
 from execution.execute import execute_plan
@@ -93,13 +93,30 @@ class Autopilot:
         return (self.enabled and now.weekday() < 5 and (now.hour, now.minute) >= (hh, mm)
                 and s.get("last_done") != today and s.get("attempts", {}).get(today, 0) < MAX_ATTEMPTS)
 
+    def run_now(self) -> str | None:
+        """EXEC_RUN_NOW=YYYY-MM-DD: one extra cycle for that market date, started at once.
+
+        It runs once (marked before it starts) and leaves ``last_done`` alone, so the
+        normal cycle at EXEC_AUTO_TIME still runs. Inert once used."""
+        day = str(self.env.get("EXEC_RUN_NOW") or "").strip()
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            return None
+        if not self.enabled or day > self.now().date().isoformat() or self.state().get("run_now_done") == day:
+            return None
+        return day
+
     def start(self) -> None:
         threading.Thread(target=self._loop, name="autopilot", daemon=True).start()
 
     def _loop(self) -> None:
         while True:
             try:
-                if self.due():
+                extra = self.run_now()
+                if extra:
+                    self.cycle(extra)
+                elif self.due():
                     self.cycle()
             except Exception as exc:   # never let the thread die
                 logger.exception("autopilot cycle failed")
@@ -107,14 +124,19 @@ class Autopilot:
             self.sleep(60)
 
     # ----------------------------------------------------------------- cycle
-    def cycle(self) -> dict:
+    def cycle(self, day: str | None = None) -> dict:
+        """One cycle. ``day`` set = an extra run-now cycle for that market date."""
         if not self.lock.acquire(blocking=False):
             return {}
+        self._extra = day is not None
         try:
-            today = self.now().date().isoformat()
+            today = day or self.now().date().isoformat()
             self.limit_hit = False
             s = self.state()
-            s.setdefault("attempts", {})[today] = s.get("attempts", {}).get(today, 0) + 1
+            if self._extra:
+                s["run_now_done"] = today   # one shot, even if it fails
+            else:
+                s.setdefault("attempts", {})[today] = s.get("attempts", {}).get(today, 0) + 1
             self._save(s)
             policy = load_policy(self.env)
             broker = make_broker(policy)
@@ -172,9 +194,11 @@ class Autopilot:
 
     def _finish(self, today: str, summary: dict) -> dict:
         s = self.state()
-        s["last_done"], s["last_summary"] = today, summary
+        if not getattr(self, "_extra", False):
+            s["last_done"] = today
+        s["last_summary"] = summary
         self._save(s)
-        self.log(f"{today}: cycle done")
+        self.log(f"{today}: {'extra run-now ' if getattr(self, '_extra', False) else ''}cycle done")
         return summary
 
     def _scan_chains(self, tickers, today: str) -> dict[str, str]:
