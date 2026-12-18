@@ -147,7 +147,11 @@ def evaluate_entry(decision: Decision, market: Market, account: Account, policy:
         rr = (lv.target - lv.entry) * s / abs(lv.entry - lv.stop) if lv.target else 0
         add("reward : risk", rr >= policy.min_reward_risk, f"{rr:.2f} (min {policy.min_reward_risk:g}), target {lv.target:.2f}" if lv.target else "no target")
         chase = (market.price - lv.entry) / lv.entry * 100 * s
-        add("not chasing", chase <= policy.max_chase_pct, f"price {market.price:.2f} is {chase:+.2f}% past the entry (limit +{policy.max_chase_pct:g}%)")
+        # A stated entry is a limit that waits for the price to come back: it can
+        # never fill worse than planned, so it is not chasing however far away it is.
+        add("not chasing", stated or chase <= policy.max_chase_pct,
+            f"order waits at {lv.entry:.2f}; price {market.price:.2f} is {abs(chase):.2f}% away" if stated and chase > 0
+            else f"price {market.price:.2f} is {chase:+.2f}% past the entry (limit +{policy.max_chase_pct:g}%)")
         add("stop not already hit", (market.price - lv.stop) * s > 0, f"price {market.price:.2f} vs stop {lv.stop:.2f}")
         # A stated entry is a level to wait for. Without one, the limit sits the
         # chase allowance past today's price, so the order fills at the next

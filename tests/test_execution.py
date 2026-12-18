@@ -102,9 +102,10 @@ def test_stale_decisions_sit_out():
 
 
 @pytest.mark.unit
-def test_no_chasing_above_the_entry():
+def test_a_stated_entry_waits_for_the_pullback_instead_of_sitting_out():
     a = evaluate_entry(decision(), mkt(price=216.0), account(), P)
-    assert "not chasing" in failed(a)
+    assert "not chasing" not in failed(a)
+    assert a.kind == "ENTER" and a.order["entry"]["price"] == pytest.approx(211.0)
 
 
 @pytest.mark.unit

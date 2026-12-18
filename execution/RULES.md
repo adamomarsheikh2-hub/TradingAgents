@@ -48,7 +48,7 @@ or failed, so a sit-out always says why.
 | 7 | Stop below entry | a usable stop exists (stated, or the ATR fallback) |
 | 8 | Stop distance | between 0.5 and 4 ATR from entry: tighter is noise, wider can't be sized |
 | 9 | Reward : risk | target distance ≥ 1.5 × stop distance |
-| 10 | Not chasing | price no more than 1% above the planned entry |
+| 10 | Not chasing | with no stated entry, price no more than the chase allowance past it; a stated entry always passes (the limit waits there, so it can never fill worse) |
 | 11 | Stop not already hit | price is above the stop |
 | 12 | Size ≥ 1 share | after every cap below |
 
