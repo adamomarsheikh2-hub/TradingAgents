@@ -15,15 +15,15 @@ export function render() {
   return `${pageHead("Dashboard", subline())}
     ${accountStrip()}
     <div class="grid cols-main">
-      <div class="stack">
-        ${panel("Watchlist", watchlist(tickers), { flush: true, aside: `${tickers.length} symbols · click a row for the chart` })}
-        ${panel("Recent runs", recentRuns(), { flush: true, aside: `<a href="#/runs">All runs</a>` })}
-      </div>
-      <div class="stack">
+      ${panel("Watchlist", watchlist(tickers), { flush: true, aside: `${tickers.length} symbols · click a row for the chart` })}
+      <div class="stack fill">
         ${panel("Positions", positions(), { flush: true, aside: `<a href="#/trading">Trading</a>` })}
         ${panel("Account equity", equityChart(), { aside: "3 months" })}
-        ${panel("Autopilot activity", activity(), { flush: true })}
       </div>
+    </div>
+    <div class="grid cols-main mt">
+      ${panel("Recent runs", recentRuns(), { flush: true, aside: `<a href="#/runs">All runs</a>` })}
+      ${panel("Autopilot activity", activity(), { flush: true })}
     </div>`;
 }
 

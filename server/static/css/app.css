@@ -392,3 +392,17 @@ details.inline > summary:hover { color: var(--text); }
 .cal-d { font-size: 11px; color: var(--muted); }
 .cal-v { font-size: 12px; font-weight: 600; color: var(--text); text-align: right; }
 @media (max-width: 1100px) { .kv.cols-2 { grid-template-columns: max-content 1fr; } }
+
+/* ------------------------------------------------------------------ tidy-up */
+.stack.fill { display: flex; flex-direction: column; }
+.stack.fill > .panel:last-child { flex: 1; }
+.policy { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 24px; }
+.policy h4 { font-size: 12px; color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; }
+.policy .kv { gap: 5px 12px; font-size: 12.5px; }
+@media (max-width: 1100px) { .policy { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) {
+  .policy { grid-template-columns: minmax(0, 1fr); }
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; overflow: visible; }
+  .tabs a { text-align: center; padding: 8px 4px; font-size: 13px; }
+  .tabs .count { display: none; }
+}

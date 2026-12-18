@@ -19,11 +19,11 @@ export function render() {
   return `${pageHead("Trading", "Paper account. The agents pick direction; fixed rules decide whether, how much, and with what protection.", right)}
     ${strip(b, plan, auto)}
     ${desk.errors.broker ? `<div class="alert">Broker: ${esc(desk.errors.broker)}</div>` : ""}
-    <div class="grid cols-2">
+    ${panel(plan ? `Plan for ${plan.date}` : "Plan", planTable(plan), { flush: true, aside: plan ? planAside(plan) : "" })}
+    <div class="grid cols-2 mt">
       ${panel("Positions", positions(b), { flush: true })}
       ${panel("Open orders", orders(b), { flush: true })}
     </div>
-    <div class="mt">${panel(plan ? `Plan for ${plan.date}` : "Plan", planTable(plan), { flush: true, aside: plan ? planAside(plan) : "" })}</div>
     <div class="grid cols-2 mt">
       ${panel("Autopilot", autopilot(auto), { aside: "Runs after the close on trading days" })}
       ${panel("Broker journal", journal(b), { flush: true })}
@@ -137,31 +137,42 @@ function journal(b) {
 }
 
 function policy(p) {
-  return kv([
-    ["Risk per trade", `${p.risk_per_trade_pct}% of equity`],
-    ["Overweight / underweight size", `${p.overweight_size * 100}% of a full position`],
-    ["Max position", `${p.max_position_pct}% of equity`],
-    ["Min reward : risk", `${p.min_reward_risk}`],
-    ["Stop range", `${p.min_stop_atr}–${p.max_stop_atr} ATR, fallback ${p.fallback_stop_atr} ATR`],
-    ["Max chase", `${p.max_chase_pct}%`],
-    ["Entry expires", `${p.entry_ttl_days} trading days`],
-    ["Decision max age", `${p.max_decision_age_days} days`],
-    ["Max positions", `${p.max_open_positions} (working entry orders count)`],
-    ["Net exposure cap", p.max_net_exposure_pct ? `±${p.max_net_exposure_pct}% of equity, longs minus shorts` : "Off"],
-    ["Sector cap", p.max_per_sector ? `${p.max_per_sector} same-direction positions per sector` : "Off"],
-    ["Leverage cap", `${p.leverage_cap}× ${p.allow_margin ? "(margin)" : "(cash)"}`],
-    ["Shorting", p.allow_short ? "Allowed" : "Off"],
-    ["Daily loss stop", `${p.max_daily_loss_pct}%`],
-    ["Drawdown halt", `${p.max_drawdown_pct}% from peak`],
-    ["Losing streak", `${p.losing_streak} losses, then risk × ${p.streak_risk_factor}`],
-    ["Breakeven stop", `at +${p.breakeven_at_r}R`],
-    ["Trailing stop", `${p.trail_atr} ATR`],
-    ["Scale out", `${p.scale_out_pct}% at target`],
-    ["Time stop", `${p.max_holding_days} days under ${p.time_stop_min_r}R`],
-    ["Re-analyse", `every ${p.reanalyse_every_days} days or a ${p.reanalyse_move_atr} ATR move`],
-    ["Analyses per day", `${p.max_analyses_per_day}`],
-    ["Supply-chain gate", p.chain_gate ? `HIGH: longs at ${p.chain_high_size * 100}% size, stops ${p.chain_high_trail_atr} ATR under price · CRITICAL: no new longs, longs closed` : "Off (report informs the agents only)"],
-  ].map(([k, v]) => [k, esc(v)]), "cols-3");
+  const groups = [
+    ["Sizing", [
+      ["Risk per trade", `${p.risk_per_trade_pct}% of equity`],
+      ["Overweight / underweight", `${p.overweight_size * 100}% of full size`],
+      ["Max position", `${p.max_position_pct}% of equity`],
+      ["Losing streak", `${p.losing_streak} losses, then risk × ${p.streak_risk_factor}`],
+      ["Supply chain HIGH", p.chain_gate ? `longs at ${p.chain_high_size * 100}% size` : "Off"],
+    ]],
+    ["Entries", [
+      ["Min reward : risk", `${p.min_reward_risk}`],
+      ["Stop range", `${p.min_stop_atr}–${p.max_stop_atr} ATR (default ${p.fallback_stop_atr})`],
+      ["Max chase", `${p.max_chase_pct}%`],
+      ["Entry expires", `${p.entry_ttl_days} trading days`],
+      ["Decision max age", `${p.max_decision_age_days} days`],
+      ["Supply chain CRITICAL", p.chain_gate ? "no new longs, longs closed" : "Off"],
+    ]],
+    ["Limits", [
+      ["Max positions", `${p.max_open_positions}`],
+      ["Net exposure", p.max_net_exposure_pct ? `±${p.max_net_exposure_pct}% of equity` : "Off"],
+      ["Sector cap", p.max_per_sector ? `${p.max_per_sector} same side` : "Off"],
+      ["Leverage", `${p.leverage_cap}× ${p.allow_margin ? "(margin)" : "(cash)"}`],
+      ["Shorting", p.allow_short ? "Allowed" : "Off"],
+      ["Daily loss stop", `${p.max_daily_loss_pct}%`],
+      ["Drawdown halt", `${p.max_drawdown_pct}% from peak`],
+    ]],
+    ["Exits", [
+      ["Breakeven stop", `at +${p.breakeven_at_r}R`],
+      ["Trailing stop", `${p.trail_atr} ATR`],
+      ["Scale out", `${p.scale_out_pct}% at target`],
+      ["Time stop", `${p.max_holding_days} days under ${p.time_stop_min_r}R`],
+      ["Re-analyse", `every ${p.reanalyse_every_days} days or ${p.reanalyse_move_atr} ATR move`],
+      ["Analyses per day", `${p.max_analyses_per_day}`],
+    ]],
+  ];
+  return `<div class="policy">${groups.map(([h, rows]) =>
+    `<section><h4>${esc(h)}</h4>${kv(rows.map(([k, v]) => [k, esc(v)]))}</section>`).join("")}</div>`;
 }
 
 export function onAction(name) {
